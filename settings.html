@@ -48,8 +48,8 @@
         </div>
       </form>
 
-      <div class="auto-lock-wrap" style="margin-top:20px;padding-top:18px;border-top:1px solid rgba(255,255,255,.08)">
-        <div class="hotkey-row" style="align-items:center">
+      <div class="auto-lock-wrap">
+        <div class="hotkey-row">
           <div class="hotkey-label">
             <div class="hotkey-title">无操作自动锁定</div>
             <div class="hotkey-sub">离开后键鼠无操作达到设定时长，自动锁定并隐藏所有窗口；恢复时需在锁屏页输入启动密码。全屏播放视频时不触发。</div>
@@ -71,7 +71,7 @@
             </div>
           </div>
         </div>
-        <div id="auto-lock-hint" class="hotkey-sub" style="margin-top:8px;color:#f0b429"></div>
+        <div id="auto-lock-hint" class="hotkey-sub" style="margin-top:8px"></div>
       </div>
     </section>
 
@@ -90,7 +90,7 @@
           <!-- 需求 2.2：开关文字固定，不随开关状态变化 -->
           <span class="switch-text" id="autostart-text">开机自动启动飞牛（后台托盘常驻，不显示主界面）</span>
         </label>
-        <div id="autostart-hint" class="hotkey-sub" style="margin-top:8px;color:#f0b429"></div>
+        <div id="autostart-hint" class="hotkey-sub" style="margin-top:8px"></div>
       </div>
     </section>
 
@@ -107,7 +107,7 @@
           <span class="switch-slider"></span>
           <span class="switch-text" id="keep-login-text">保持登录状态（主程序 / 桌面内应用 / 快捷方式应用）</span>
         </label>
-        <div id="keep-login-hint" class="hotkey-sub" style="margin-top:8px;color:#f0b429"></div>
+        <div id="keep-login-hint" class="hotkey-sub" style="margin-top:8px"></div>
       </div>
     </section>
 
@@ -119,10 +119,10 @@
       </div>
       <p class="section-desc">管理已登录的 NAS 账号，支持多账号同时在线，快速切换。</p>
       <div id="account-list" class="account-list-container">
-        <div id="account-loading" style="color:#94a3b8;font-size:13px;padding:12px 0;">加载中...</div>
+        <div id="account-loading">加载中...</div>
       </div>
       <div style="margin-top:12px">
-        <button id="account-add-btn" class="settings-btn" style="background:linear-gradient(135deg,rgba(80,130,255,0.4),rgba(120,90,255,0.4));border:1px solid rgba(255,255,255,0.15);color:#fff;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;">+ 登录其它账号</button>
+        <button id="account-add-btn" class="settings-btn">+ 登录其它账号</button>
       </div>
     </section>
 
@@ -133,7 +133,7 @@
         <h2>图标管理器（FPK API）</h2>
       </div>
       <p class="section-desc">配置 FPK 图标管理器服务地址，启用后快捷方式图标和任务栏图标将从 FPK 服务获取自定义图标。</p>
-      <div class="hotkey-row" style="align-items:center;margin-bottom:14px">
+      <div class="hotkey-row" style="margin-bottom:14px">
         <div class="hotkey-label">
           <div class="hotkey-title">启用 FPK 图标 API</div>
           <div class="hotkey-sub">开启后，快捷方式和任务栏图标优先使用 FPK 图标管理器中的自定义图标</div>
@@ -143,7 +143,7 @@
           <span class="switch-slider"></span>
         </label>
       </div>
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">FPK 服务地址</div>
           <div class="hotkey-sub">飞牛 NAS 的 IP 地址或域名（FPK 图标管理器运行的主机）</div>
@@ -152,7 +152,7 @@
           <input type="text" id="fpk-host" class="hotkey-input glass-input" placeholder="192.168.31.101" style="width:100%" />
         </div>
       </div>
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">FPK 服务端口</div>
           <div class="hotkey-sub">FPK 图标管理器服务端口（默认 18080）</div>
@@ -161,7 +161,7 @@
           <input type="number" id="fpk-port" class="hotkey-input glass-input" min="1" max="65535" value="18080" style="width:100%" />
         </div>
       </div>
-      <div id="fpk-status" style="margin-top:10px;font-size:12px;color:#94a3b8"></div>
+      <div id="fpk-status" style="margin-top:10px"></div>
       <div class="setup-actions" style="margin-top:14px">
         <button type="button" class="btn-ghost" id="fpk-test">测试连接</button>
         <button type="button" class="btn-primary" id="fpk-save">保存配置</button>
@@ -176,7 +176,7 @@
       </div>
       <p class="section-desc">列出已安装的 NAS 应用，可为每个应用创建桌面快捷方式。双击快捷方式由飞牛主程序代为打开对应应用（依赖主程序登录态）。</p>
       <!-- v2.1.11：通过快捷方式打开应用后，主程序后台化方式（用户可选项） -->
-      <div class="hotkey-row" style="align-items:center;margin-bottom:14px">
+      <div class="hotkey-row" style="margin-bottom:14px">
         <div class="hotkey-label">
           <div class="hotkey-title">打开应用后主程序</div>
           <div class="hotkey-sub">通过桌面快捷方式打开应用后，主程序退到后台的方式（应用窗口仍正常显示）</div>
@@ -193,24 +193,24 @@
         </div>
       </div>
       <!-- v5.2.5（用户要求）：勾选 + 一键创建（全部或部分） -->
-      <div id="shortcut-batch-bar" style="display:none;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px 0;padding:12px 16px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.10)">
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#cbd5e1;cursor:pointer">
-          <input type="checkbox" id="app-sel-all" checked style="width:16px;height:16px;cursor:pointer" />
+      <div id="shortcut-batch-bar" style="display:none;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px 0;padding:12px 16px">
+        <label class="switch">
+          <input type="checkbox" id="app-sel-all" checked />
           全选
         </label>
-        <span id="app-sel-count" style="font-size:12.5px;color:#94a3b8">已选 0 个</span>
-        <button type="button" class="btn-ghost" id="app-list-refresh" style="height:44px;padding:0 22px;font-size:14px;letter-spacing:2px;border-radius:22px">刷新应用列表和图标</button>
-        <button type="button" class="btn-primary" id="shortcut-create-selected" style="height:44px;padding:0 26px;font-size:14px;letter-spacing:2px;border-radius:22px;flex:0 0 auto">一键创建所选快捷方式</button>
+        <span id="app-sel-count">已选 0 个</span>
+        <button type="button" class="btn-ghost" id="app-list-refresh">刷新应用列表和图标</button>
+        <button type="button" class="btn-primary" id="shortcut-create-selected" style="flex:0 0 auto">一键创建所选快捷方式</button>
         <span id="shortcut-batch-status" class="lock-status"></span>
       </div>
       <div id="app-list-container">
-        <div id="app-list-loading" style="color:#94a3b8;font-size:13px;padding:12px 0;">加载中...</div>
+        <div id="app-list-loading">加载中...</div>
         <div id="app-list" class="app-grid" style="display:none"></div>
-        <div id="app-list-empty" style="display:none;color:#94a3b8;font-size:13px;padding:16px 0;">
+        <div id="app-list-empty" style="display:none">
           暂无已安装应用。在飞牛主页浏览后，应用会自动出现在这里。
         </div>
       </div>
-      <div id="app-action-status" style="margin-top:10px;font-size:12px;color:#94a3b8"></div>
+      <div id="app-action-status" style="margin-top:10px"></div>
     </section>
 
     <section class="settings-section">
@@ -275,31 +275,31 @@
         <h2>界面</h2>
       </div>
       <!-- v1.52.0：自定义标题栏自动隐藏开关 -->
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title">自动隐藏标题栏</div>
           <div class="hotkey-sub">开启：鼠标移到窗口顶部才显示标题栏，按 ALT 键也可调出；关闭：标题栏常驻显示。所有窗口统一生效</div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none">
-          <input type="checkbox" id="opt-titlebar-autohide" style="width:18px;height:18px;cursor:pointer" />
-          <span id="opt-titlebar-autohide-label" style="font-size:13px;color:var(--text-secondary,#aab0c0)">已关闭（标题栏常驻）</span>
+        <label class="switch">
+          <input type="checkbox" id="opt-titlebar-autohide" />
+          <span id="opt-titlebar-autohide-label">已关闭（标题栏常驻）</span>
         </label>
       </div>
 
       <!-- v3.0.23：账号悬浮球显示开关（有用户反馈球挡住左侧图标，希望彻底隐藏） -->
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title">隐藏账号悬浮球</div>
           <div class="hotkey-sub">开启：窗口内不再显示账号切换圆球（菜单里仍可切换账号）；关闭：显示，可拖动，拖动后的位置会记住</div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none">
-          <input type="checkbox" id="opt-hide-account-ball" style="width:18px;height:18px;cursor:pointer" />
-          <span id="opt-hide-account-ball-label" style="font-size:13px;color:var(--text-secondary,#aab0c0)">已显示</span>
+        <label class="switch">
+          <input type="checkbox" id="opt-hide-account-ball" />
+          <span id="opt-hide-account-ball-label">已显示</span>
         </label>
       </div>
 
       <!-- v4.0.31（用户需求 2）：悬浮球外观 —— 跟随标题栏 / 单独设置 -->
-      <div id="ball-appearance-row" style="padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div id="ball-appearance-row">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
           <div>
             <div class="hotkey-title">悬浮球外观</div>
@@ -311,7 +311,7 @@
           </div>
         </div>
         <div id="ball-custom-panel" style="display:none;margin-top:10px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.05)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:10px">
             <div class="hotkey-sub" style="margin:0">球体材质</div>
             <div class="tb-material-group" data-ball-mat>
               <button type="button" class="tb-mat-btn" data-ballmat="solid">纯色</button>
@@ -321,7 +321,7 @@
           <div id="ball-solid-row" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:10px">
             <div class="hotkey-sub" style="margin:0">纯色颜色</div>
             <div style="display:flex;align-items:center;gap:8px">
-              <input type="color" id="ball-solid-color" value="#101426" style="width:38px;height:30px;padding:0;border:1px solid rgba(255,255,255,0.16);border-radius:8px;background:transparent;cursor:pointer" />
+              <input type="color" id="ball-solid-color" value="#101426" />
               <input type="text" id="ball-solid-hex" class="hotkey-input tb-hex-input" value="#101426" maxlength="9" placeholder="#RRGGBB" spellcheck="false" />
             </div>
           </div>
@@ -335,7 +335,7 @@
           <div id="ball-frost-row" style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:10px">
             <div class="hotkey-sub" style="margin:0">磨砂染色</div>
             <div style="display:flex;align-items:center;gap:8px">
-              <input type="color" id="ball-frost-color" value="#ffffff" style="width:38px;height:30px;padding:0;border:1px solid rgba(255,255,255,0.16);border-radius:8px;background:transparent;cursor:pointer" />
+              <input type="color" id="ball-frost-color" value="#ffffff" />
               <input type="text" id="ball-frost-hex" class="hotkey-input tb-hex-input" value="#FFFFFF" maxlength="9" placeholder="#RRGGBB" spellcheck="false" />
             </div>
           </div>
@@ -346,12 +346,12 @@
               <span id="ball-frost-alpha-val" class="tb-range-val">14%</span>
             </div>
           </div>
-          <div class="hotkey-sub" style="margin-top:8px;color:#8b93a7">改完即时预览；点下方「保存界面设置」后长期生效。浓度低于 40% 的纯色球在深色壁纸上会看不清图标，已做下限保护。</div>
+          <div class="hotkey-sub" style="margin-top:8px">改完即时预览；点下方「保存界面设置」后长期生效。浓度低于 40% 的纯色球在深色壁纸上会看不清图标，已做下限保护。</div>
         </div>
       </div>
 
         <!-- v3.0.76（用户要求：删除深色模式，改为调透明度）：开关 -> 百分比滑块，拖动即时预览 -->
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div class="color-picker-row" style="display:flex">
           <div>
             <div class="hotkey-title">透明界面</div>
             <div class="hotkey-sub">设置页、帮助页、检查更新（关于）页、☰ 下拉菜单与提示框的背景透明度：0% 为深色实底（即原「深色模式」），数值越大越透，100% 完全透明、能完整看到背后的窗口与桌面壁纸。拖动即时预览，点下方「保存界面设置」后生效。</div>
@@ -363,7 +363,7 @@
         </div>
 
         <!-- v3.0.70（用户要求：直角 / 圆角二选一，标题栏与窗口分别设置） -->
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div class="color-picker-row" style="display:flex">
           <div>
             <div class="hotkey-title">标题栏四角</div>
             <div class="hotkey-sub">五档：小圆角=四角 10px；大圆角=四角 20px；小半圆角=上两角 10px、下两角直角；大半圆角=上两角 20px、下两角直角；直角=四角 0。与下方「窗口四角」<b>完全独立</b>，任意搭配互不影响。</div>
@@ -377,7 +377,7 @@
           </div>
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div class="color-picker-row" style="display:flex">
           <div>
             <div class="hotkey-title">窗口四角</div>
             <div class="hotkey-sub">五档：小圆角=四角 10px；大圆角=四角 20px；小半圆角=上两角直角、下两角 10px；大半圆角=上两角直角、下两角 20px；直角=四角 0。MPV 影视窗完全跟随本项；电视直播窗仅右上角出圆角（大档 20px / 小档 10px），其余三角固定直角。</div>
@@ -392,7 +392,7 @@
         </div>
 
       <!-- v1.58：不透明度滑块 -->
-      <div class="color-picker-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title" id="tb-strength-title">纯色浓度</div>
           <div class="hotkey-sub" id="tb-strength-sub">实心色浓度，90%~100%（纯色不透明，不露背后内容）</div>
@@ -404,7 +404,7 @@
       </div>
 
       <!-- v2.17.24：标题栏颜色改用标准取色器（系统拾色面板 + 十六进制色值 + Alpha），删除原 6 个预设色圈 -->
-      <div class="color-picker-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title" id="tb-color-title">纯色颜色</div>
           <div class="hotkey-sub" id="tb-color-hint">标题栏底色（透明材质下为标题栏纯色底色）</div>
@@ -422,7 +422,7 @@
         </div>
       </div>
       <!-- v2.19.0：标题栏材质（纯色 / 磨砂玻璃） -->
-      <div class="color-picker-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title">标题栏材质</div>
           <div class="hotkey-sub" id="tb-material-hint">纯色：不透明实色，背后什么都不透；磨砂玻璃：透出桌面/背后窗口并模糊，只加很淡的染色与 1px 内高光</div>
@@ -436,7 +436,7 @@
       <!-- v3.0.78（用户方案）：删除「磨砂强度」（系统模糊半径不可调，改名「玻璃浓度」并入上方强度行）
            与「磨砂高光」（改固定 1px 内高光）两个滑杆 -->
       <!-- v3.0.78：纯色效果专用 —— 底部分隔线 -->
-      <div class="color-picker-row" id="tb-divider-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" id="tb-divider-row" style="display:flex">
         <div>
           <div class="hotkey-title">底部分隔线</div>
           <div class="hotkey-sub">纯色效果下标题栏底部一条 1px 分隔线（磨砂效果不使用）</div>
@@ -445,13 +445,13 @@
       </div>
 
       <!-- v3.0.19：标题栏皮肤 -->
-      <div class="skin-wrap" style="padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="skin-wrap">
         <div>
           <div class="hotkey-title">标题栏皮肤</div>
           <div class="hotkey-sub">选择标题栏皮肤（背景图 / 牛角异形 / 高度自定义），点击即应用；「默认」为原生标题栏</div>
         </div>
-        <div id="skin-list" class="skin-list" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px">
-          <div id="skin-loading" style="color:#94a3b8;font-size:12px;padding:8px 0;">加载中...</div>
+        <div id="skin-list" class="skin-list">
+          <div id="skin-loading">加载中...</div>
         </div>
         <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
           <button type="button" class="btn-ghost" id="skin-install">安装皮肤包（.fskin.zip）</button>
@@ -475,7 +475,7 @@
         v1.18.1 起已移除本地 8340 内存代理与外部播放器路径配置，飞牛影视与内置播放器均直连 FPK 服务端，由服务端完成流治理与重封装。
       </p>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">NAS 直播基地址（可选）</div>
           <div class="hotkey-sub">XTE 网关地址，如 http://192.168.1.10:34500；留空则使用当前连接的 NAS 地址</div>
@@ -485,7 +485,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">默认订阅线路</div>
           <div class="hotkey-sub">对应 NAS 侧 inner/ipv6/frp 多线路列表</div>
@@ -503,7 +503,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">EPG 节目单地址（可选，支持多个）</div>
           <div class="hotkey-sub">XMLTV 格式的 .xml/.xml.gz 地址；多个地址用英文逗号分隔，将合并加载；留空则自动读取直播源 M3U 头中的 x-tvg-url</div>
@@ -513,7 +513,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">直播缓冲秒数</div>
           <div class="hotkey-sub">网络不稳定时增大缓冲可减少卡顿（0-120 秒，默认 30）</div>
@@ -523,7 +523,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">桌面快捷方式</div>
           <div class="hotkey-sub">为「电视直播」在 Windows 桌面创建快捷方式，双击直达直播窗口（程序已运行时秒开，不经过主界面）</div>
@@ -553,37 +553,37 @@
         字幕位置、字号、缩放调整后会<b>自动记住</b>，下次播放无需重调。
       </p>
 
-      <div id="vlc-runtime" class="hotkey-sub" style="margin:10px 0;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.05);line-height:1.7">
+      <div id="vlc-runtime" class="hotkey-sub">
         正在检测 MPV 运行状态…
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px" id="vlc-always-row">
+      <div class="hotkey-row" id="vlc-always-row">
         <div class="hotkey-label">
           <div class="hotkey-title">默认用 MPV 播放（推荐）</div>
           <div class="hotkey-sub">开启后飞牛影视的所有视频都直接用 MPV 播放，不再先尝试网页内核；剧集支持上一集 / 下一集与自动连播</div>
         </div>
         <div style="flex:0 0 260px;display:flex;align-items:center">
-          <label class="switch" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+          <label class="switch">
             <input type="checkbox" id="vlc-always" />
             <span id="vlc-always-label">已关闭</span>
           </label>
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px" id="vlc-fallback-row">
+      <div class="hotkey-row" id="vlc-fallback-row">
         <div class="hotkey-label">
           <div class="hotkey-title">解码失败时自动兜底</div>
           <div class="hotkey-sub" id="vlc-fallback-sub">网页内核无法解码（HEVC/10bit/4K/MKV 等）时自动切到 MPV；开启「默认用 MPV 播放」后本项不再生效</div>
         </div>
         <div style="flex:0 0 260px;display:flex;align-items:center">
-          <label class="switch" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+          <label class="switch">
             <input type="checkbox" id="vlc-enabled" checked />
             <span id="vlc-enabled-label">已启用</span>
           </label>
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">硬件解码</div>
           <div class="hotkey-sub">自动（推荐）/ D3D11VA / DXVA2 / 关闭（纯软解，最稳但耗 CPU）</div>
@@ -602,7 +602,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">网络缓存 / 预读（消除卡顿）</div>
           <div class="hotkey-sub">播放卡顿/缓冲频繁时调大：均衡(32MB/60s)、流畅(128MB/120s，4K 推荐)、超大(512MB/300s)</div>
@@ -620,7 +620,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">MPV 播放内核</div>
           <div class="hotkey-sub">内置 MPV：随客户端打包的内核，开箱即用（推荐）；自定义 MPV：使用你自己填写的 mpv.exe（如 mpv-lazy 懒人包，可插帧/超分）</div>
@@ -637,7 +637,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">自定义 MPV 内核（可选）</div>
           <div class="hotkey-sub">留空则用内置 MPV。填外部 mpv.exe 的完整路径即可换用你自己的内核（如 mpv-lazy 懒人包，自带插帧/超分插件）；路径无效时自动回退内置，不影响播放</div>
@@ -648,7 +648,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">附加启动参数</div>
           <div class="hotkey-sub">原样透传给 mpv：空格分隔，成对引号包裹的片段整体保留（含中文/空格路径安全）。例：--vf=vapoursynth="D:\插帧.vpy" --tscale=oversample。用外部内核做插帧/超分时，把它的参数填这里</div>
@@ -658,7 +658,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">MPV 配置来源</div>
           <div class="hotkey-sub">内置中文配置：自带中文右键菜单与中文控制条（推荐）；MPV 自身配置：不干预，直接读外部内核自己的 mpv.conf（懒人包常用，里面已配好插帧/超分/着色器）</div>
@@ -675,7 +675,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">低功耗预设</div>
           <div class="hotkey-sub">开启后用「快速渲染档」（关高质量缩放/插值），弱 CPU 双路 4K 更省资源；自动 = 内置内核开、自定义内核关（避免覆盖插帧/超分）</div>
@@ -693,7 +693,7 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">字幕样式（自动记住）</div>
           <div class="hotkey-sub">播放中拖动字幕高度、调字号后会自动记住，换片/换集/重启都沿用；也可在此直接设定默认值。位置 0-150（100 贴底）、字号 8-200、缩放 0.2-5；留空表示用 MPV 默认</div>
@@ -705,14 +705,14 @@
         </div>
       </div>
 
-      <div class="hotkey-row" style="margin-top:10px">
+      <div class="hotkey-row">
         <div class="hotkey-label">
           <div class="hotkey-title">记住播放进度（续播 · 与网页端互通）</div>
           <div class="hotkey-sub">按剧集记忆看到哪里，下次打开同一集自动接着播（前 30 秒不记，看到 95% 以上视为看完、下次从头播）。同时与飞牛影视网页端观看记录双向互通：本机进度会同步到 NAS（网页端「继续观看」可见），网页端看过的位置也会带回本机，两边取较新的位置继续。<span id="vlc-progress-count"></span></div>
         </div>
         <div style="flex:0 0 260px;display:flex;align-items:center;gap:10px;justify-content:flex-end">
           <button type="button" class="btn-ghost" id="vlc-clear-progress" style="white-space:nowrap">清除播放记录</button>
-          <label class="switch" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+          <label class="switch">
             <input type="checkbox" id="vlc-resume" checked />
             <span id="vlc-resume-label">已开启</span>
           </label>
@@ -735,7 +735,7 @@
         清理客户端内置浏览器的缓存（旧版前端脚本、图片等）。<b>不会影响</b>你的账号、设置、皮肤和下载记录；
         当某个应用页出现「打不开 / 界面是旧版本 / 样式错乱」时，清理后重新打开通常即可恢复。
       </p>
-      <div class="color-picker-row" style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+      <div class="color-picker-row" style="display:flex">
         <div>
           <div class="hotkey-title">清理应用缓存</div>
           <div class="hotkey-sub" id="cache-hint">用于修复应用页面加载异常（不清理登录态）</div>

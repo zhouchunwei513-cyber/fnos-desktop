@@ -2390,6 +2390,11 @@ try {
   var __tbInject = true;
   try {
     var __argv = (process.argv || []);
+    // WinUI 深色主窗变体：只用正向条件 --fnos-shell && !--fnos-app-window。
+    // 应用窗/内嵌窗虽同样带 --fnos-shell，但都带 --fnos-app-window（main.js:7601/9388），被排除；
+    // 直播窗/帮助/关于窗无 --fnos-shell（main.js:20902），也不命中。
+    // var 为函数(模块)作用域，此处赋值可被下方 if(__tbInject) 内的 require 读到。
+    var __isMainShell = __argv.indexOf('--fnos-shell') >= 0 && __argv.indexOf('--fnos-app-window') < 0;
     // v4.0.9（用户工单「内嵌窗你搞出 2 个标题栏干嘛」）：
     // 内嵌窗（--fnos-embed-style）的页面本身就画了一套 fnOS 内嵌窗标题栏
     // （logo + 标题 + ↻ ↗ — □ ✕），我们再注入一条就变成两条叠在一起。
@@ -2406,7 +2411,7 @@ try {
   } catch(_){}
   try { ipcRenderer.send('fnos:media-log', { stage: 'titlebar.guard', inject: __tbInject, href: String(location.href||'').slice(0,80), hasShell: (typeof process!=='undefined'&&process.argv)?process.argv.indexOf('--fnos-shell')>=0:'?' }); } catch(_){}
   if (__tbInject) {
-    require('./titlebar-inject')({ ipcRenderer });
+    require('./titlebar-inject')({ ipcRenderer, variant: __isMainShell ? 'winui-dark-shell' : undefined });
     try { ipcRenderer.send('fnos:media-log', { stage: 'titlebar.loaded' }); } catch(_){}
   } else {
     try { ipcRenderer.send('fnos:media-log', { stage: 'titlebar.skipped' }); } catch(_){}

@@ -7,6 +7,15 @@
 
 module.exports = function injectTitleBar(ctx) {
   let ipcRenderer = ctx && ctx.ipcRenderer;
+  // ===== WinUI 浅色变体（仅 settings-preload.js 传入）=====
+  // 变体判定必须走 ctx 显式传参：不能用 __isSettings（否定式判定，帮助/关于/捐赠窗同样命中）。
+  // __WINUI_LIGHT 是函数作用域常量，injectTitleBar 内部所有闭包都能直接读到，无需改任何签名。
+  const __VARIANT = (ctx && ctx.variant) || 'default';
+  const __WINUI_LIGHT = (__VARIANT === 'winui-light');
+  // WinUI 深色主窗变体（仅 preload.js 传 winui-dark-shell）：#05060a 纯色融合、彻底短路磨砂。
+  // 函数作用域常量，injectTitleBar 内所有闭包可读，无需改任何签名。
+  // 与 __WINUI_LIGHT 互斥，绝不合并成统一标志——主窗的高度/盖接缝/padStyle/球坐标保留原逻辑。
+  const __WINUI_DARK_SHELL = (__VARIANT === 'winui-dark-shell');
   let __fs = null, __path = null;
   try { __fs = require('fs'); } catch (_) {}
   try { __path = require('path'); } catch (_) {}
@@ -19,6 +28,10 @@ module.exports = function injectTitleBar(ctx) {
     // 统一写成一个变量 --fnos-ui-a（0~1 不透明度），各页把硬编码 .38 换成 var(--fnos-ui-a,.38)，
     // 于是拖动滑块时所有页面背景同步变化。
     function __applyUiAlpha(pct) {
+      // WinUI 浅色变体：设置窗固定实色 #F3F3F3，不响应「透明界面」滑块（保存/广播逻辑不变）
+      if (__WINUI_LIGHT) return;
+      // WinUI 深色主窗：标题栏固定不透明 #05060a，屏蔽「透明界面」滑块对 html 的副作用
+      if (__WINUI_DARK_SHELL) return;
       try {
         const p = (pct == null || !isFinite(Number(pct))) ? 62 : Math.max(0, Math.min(100, Number(pct)));
         const a = (100 - p) / 100;
@@ -624,7 +637,7 @@ module.exports = function injectTitleBar(ctx) {
 
 
     // 标题栏有效高度（body 下移量），皮肤 titlebar.height 覆盖，默认 34
-    let __skinHeight = 34;
+    let __skinHeight = __WINUI_LIGHT ? 32 : 34;
 
     // 读皮肤素材文件 -> blob URL（避开 file:// 受 webSecurity 限制）
     const __skinAssetCache = new Map();
@@ -800,6 +813,15 @@ module.exports = function injectTitleBar(ctx) {
     // 标题栏有效高度：皮肤 titlebar.height（20~80，默认 34）→ --fnos-bar-h（body 下移量）+ bar inline 高度
     function __applyTitlebarHeight() {
       try {
+        if (__WINUI_LIGHT) {
+          // 变体：固定 32px，不读皮肤 titlebar.height
+          __skinHeight = 32;
+          const barW = document.getElementById('fnos-titlebar');
+          const elW = document.documentElement;
+          if (elW && elW.style) elW.style.setProperty('--fnos-bar-h', '32px');
+          if (barW) barW.style.height = '32px';
+          return;
+        }
         const s = __skinState.skin;
         const h = s && s.titlebar ? Number(s.titlebar.height) : NaN;
         __skinHeight = (isFinite(h) && h >= 20 && h <= 80) ? Math.round(h) : 34;
@@ -883,6 +905,9 @@ module.exports = function injectTitleBar(ctx) {
     // 一律按圆角裁掉，既不依赖 inherit，也不依赖 getComputedStyle 的返回值。
     function __fixBarRadius(bar) {
       try {
+        // WinUI 浅色变体：bar 自身直角（border-radius:0），圆角统一交给 html 的 clip-path。
+        // 这里用 setProperty(...,'important') 写 inline，CSS 覆盖不了，所以变体下整体短路。
+        if (__WINUI_LIGHT) return;
         if (!bar) return;
         // v3.0.70：标题栏四角直角 = 0px；圆角保持原 10px（数值不变）
         // v3.0.74：新增 half（半圆角）= 上方左右两角 10px 圆角 + 下方左右两角直角
@@ -961,6 +986,11 @@ module.exports = function injectTitleBar(ctx) {
 
     function __applySkinLayers(bar) {
       try {
+        // WinUI 浅色变体：bar 底色固定 #F3F3F3，皮肤背景/形状层一律不得接管
+        // （applyStyle 已短路，这里是防御性守卫——__skinResumeVideo 是独立调用链）
+        if (__WINUI_LIGHT) return false;
+        // WinUI 深色主窗：固定 #05060a，防换肤层覆盖（防御性守卫，独立调用链）
+        if (__WINUI_DARK_SHELL) return false;
         if (!bar) return false;
         __skinLastBar = bar;
         __pruneSkinAssets();
@@ -1388,7 +1418,7 @@ module.exports = function injectTitleBar(ctx) {
     } catch (_) {}
     // v4.0.31（用户需求 2）：首屏就把球的外观变量算好（球是延迟创建的，变量先到位不会闪一下默认色）
     __applyBallLook();
-    let AUTO_HIDE = TB.autoHide;
+    let AUTO_HIDE = __WINUI_LIGHT ? false : TB.autoHide;
 
     // v3.0.70（用户要求：直角 / 圆角二选一，标题栏与窗口分别设置）——
     // 窗口四角「直角」用一条更高优先级的规则，把下面各窗口分支写的 20px 圆角 clip-path 整段覆盖掉
@@ -1401,6 +1431,17 @@ module.exports = function injectTitleBar(ctx) {
           el = document.createElement('style');
           el.id = 'fnos-win-corner';
           (document.documentElement || document.head || document.body).appendChild(el);
+        }
+        if (__WINUI_LIGHT) {
+          // 变体：窗口四角统一 8px，不读 TB.winCorner（设置窗自身不响应「窗口四角」偏好）。
+          // 【实机验证修正】不能往 html 写 clip-path：Chromium 对根元素的 clip-path 不生效
+          // （根元素背景传播到 canvas，canvas 不受 clip 约束），写了对齐直角无效且误导。
+          // 真正的圆角由两处承担：
+          //   上两角 → 标题栏 bar 的 border-radius:8px 8px 0 0（build 时写 inline）
+          //   下两角 → body 的 clip-path:inset(0 round 0 0 8px 8px)（__padStyle WinUI 分支）
+          // 这里保持 style 标签存在但清空，避免其他逻辑重复注入默认的 20px 圆角规则。
+          el.textContent = '';
+          return;
         }
         // v3.0.74：half（半圆角）= 窗口上方左右两角直角 + 下方（标题栏下方另一端）左右两角 20px 圆角。
         // 半径仍走 calc(20px / var(--fnos-f,1)) 保持 DPI 缩放跟随，数值本身不变。
@@ -1540,6 +1581,18 @@ module.exports = function injectTitleBar(ctx) {
     // 结果写进 CSS 变量，由 #fnos-acct-trigger 的样式读取（球还没创建时也生效，创建后自动继承）。
     function __applyBallLook() {
       try {
+        if (__WINUI_LIGHT) {
+          // 变体：固定浅色变量（设置窗自身不响应「账号悬浮球外观」偏好）
+          const rootW = document.documentElement;
+          if (!rootW || !rootW.style) return;
+          rootW.style.setProperty('--fn-ball-bg', '#FFFFFF');
+          rootW.style.setProperty('--fn-ball-bg-hover', '#F6F6F6');
+          rootW.style.setProperty('--fn-ball-blur', '0px');
+          rootW.style.setProperty('--fn-ball-border', 'rgba(0,0,0,0.1608)');
+          rootW.style.setProperty('--fn-ball-fg', 'rgba(0,0,0,0.6196)');
+          rootW.style.setProperty('--fn-ball-fg-hover', 'rgba(0,0,0,0.8956)');
+          return;
+        }
         const follow = (TB.ballAppearanceMode !== 'custom');
         const mat = follow
           ? ((TB.material === 'frosted') ? 'frosted' : 'solid')
@@ -1592,6 +1645,10 @@ module.exports = function injectTitleBar(ctx) {
     let __frostEl = null;     // 模糊层本体
 
     function __ensureFrostLayer(bar) {
+      // WinUI 浅色变体：不建磨砂层（applyStyle 已短路，这里是防御性守卫）
+      if (__WINUI_LIGHT) return null;
+      // WinUI 深色主窗：绝不建磨砂层（防御性守卫）
+      if (__WINUI_DARK_SHELL) return null;
       if (__frostClip && __frostClip.parentNode === bar && __frostEl) return __frostEl;
       if (!__frostClip) {
         __frostClip = document.createElement('div');
@@ -1662,6 +1719,12 @@ module.exports = function injectTitleBar(ctx) {
     try {
       ipcRenderer.on('titlebar-frost-bg', (_e, d) => {
         try {
+          // WinUI 浅色变体：bar 底色固定 #F3F3F3，绝不能被磨砂抓屏回调改写
+          // （applyStyle 已整体短路，但这条 IPC 回调是独立链路，会直接写 bar.style.background）
+          if (__WINUI_LIGHT) return;
+          // WinUI 深色主窗：磨砂写入路径②抓屏回调，必须紧贴 __WINUI_LIGHT 之后短路，
+          // 在任何 bar.style.background 写入之前，否则黄紫壁纸会透过标题栏复发。
+          if (__WINUI_DARK_SHELL) return;
           if (!d || !d.url) return;
           __frostGeom = d;
           const bar0 = document.getElementById('fnos-titlebar');
@@ -1682,6 +1745,8 @@ module.exports = function injectTitleBar(ctx) {
     try {
       ipcRenderer.on('titlebar-frost-pos', (_e, d) => {
         try {
+          // WinUI 深色主窗：磨砂位置路径双保险，即使 __frostGeom 被写入也不绘制
+          if (__WINUI_DARK_SHELL) return;
           if (!d || !__frostGeom) return;
           if (TB.material !== 'frosted') return;
           __frostGeom.wx = Number(d.x) || 0;
@@ -1693,6 +1758,13 @@ module.exports = function injectTitleBar(ctx) {
     } catch (_) {}
 
     function applyStyle(bar) {
+      // WinUI 浅色变体：整体短路（连带短路 __applySkinLayers / bar 背景 / 分隔线 / 阴影 /
+      // backdrop-filter / svg stroke !important / svg filter）。bar 的外观全部由 build() 的
+      // inline CSS 固定为 #F3F3F3 + 无边框无阴影无圆角。
+      if (__WINUI_LIGHT) return;
+      // WinUI 深色主窗：整体短路（连带皮肤层/frosted 染色/高光/backdrop-filter）。
+      // 磨砂写入路径①——bar 外观全部由 build() 的 inline CSS 固定为 #05060a 实色。
+      if (__WINUI_DARK_SHELL) return;
       try {
         if (!bar) return;
         // v4.0.31：标题栏外观每次变化都顺手重算球的外观（follow 模式下球就是标题栏的镜像）
@@ -1830,7 +1902,7 @@ module.exports = function injectTitleBar(ctx) {
               if (__fp === __lastTbFp) return;
               __lastTbFp = __fp;
             } catch (_) {}
-            if (typeof val.autoHide === 'boolean') { TB.autoHide = val.autoHide; AUTO_HIDE = val.autoHide; }
+            if (typeof val.autoHide === 'boolean') { TB.autoHide = val.autoHide; if (!__WINUI_LIGHT) AUTO_HIDE = val.autoHide; }
             if (val.opacity != null) TB.opacity = Math.max(0, Math.min(100, Number(val.opacity) || 0));
             if (val.color) TB.color = String(val.color);
             // v2.19.0：材质 / 磨砂强度（预览与保存都会走这里）
@@ -1892,9 +1964,9 @@ module.exports = function injectTitleBar(ctx) {
             }
           } else if (typeof val === 'boolean') {
             // 兼容旧版裸布尔消息
-            TB.autoHide = val; AUTO_HIDE = val;
+            TB.autoHide = val; if (!__WINUI_LIGHT) AUTO_HIDE = val;
             const bar0 = document.getElementById('fnos-titlebar');
-            if (bar0) { if (val) hide(bar0); else show(bar0); }
+            if (bar0) { if (val && !__WINUI_LIGHT) hide(bar0); else show(bar0); }
           }
         } catch (_) {}
       });
@@ -2217,17 +2289,61 @@ module.exports = function injectTitleBar(ctx) {
         // applyStyle 也只给 10% 淡染色，标题栏几乎透明 → 透出页面自身顶栏，看起来是
         // "另一套标题栏"。现在 __barBg 直接按偏好设值：
         // 磨砂 → frostColor 35% 底（applyStyle 可再调）；纯色 → solidColor 90%+ 底。
-        const __barBg = __isMainWin
+        const __barBg = __WINUI_LIGHT
+          ? '#F3F3F3'
+          : (__WINUI_DARK_SHELL
+          ? '#05060a'
+          : (__isMainWin
           ? 'linear-gradient(180deg, rgb(6,9,21) 0%, rgb(3,6,16) 100%)'
           : (TB.material === 'frosted'
             ? hexToRgba(TB.frostColor || '#ffffff', Math.max(TB.frostAlpha == null ? 10 : TB.frostAlpha, 35) / 100)
-            : hexToRgba(TB.solidColor || TB.color || '#101426', Math.max(TB.solidAlpha == null ? 100 : TB.solidAlpha, 90) / 100));
+            : hexToRgba(TB.solidColor || TB.color || '#101426', Math.max(TB.solidAlpha == null ? 100 : TB.solidAlpha, 90) / 100))));
         // v2.15.71：主窗口标题栏高度 34->35px，标题栏本体向下侵入内容区 1px 盖住接缝，
         // 取代 v2.15.70 伪元素方案（伪元素在 Windows 高分 DPI 下仍会透细线）。
         // 仅主窗口生效，设置窗/应用窗保持 34px 不变。
         // v4.0.7（用户纠正）：盖接缝的 2px 只留给主窗。应用窗 / 跳转窗刻意保持
         // 「标题栏高度 = 内容让位高度」，标题栏绝不压住内容区第一行。
         bar.__tbIsMain = __isMainWin; // 皮肤高度联动：主窗视觉高度 = 有效高度 + 2px 盖接缝
+        if (__WINUI_LIGHT) {
+          // WinUI 浅色变体：32px、#F3F3F3、无分隔线/阴影/毛玻璃。
+          // 上两角由本元素画 8px 圆角；下两角由 body 的 clip-path 画（见 __padStyle）。
+          __setCss(bar, [
+            'position:fixed', 'top:0', 'left:0', 'width:calc(100vw * var(--fnos-f, 1))', 'height:32px',
+            'z-index:2147483647', 'display:flex', 'align-items:center',
+            'justify-content:space-between', 'box-sizing:border-box',
+            'pointer-events:none',
+            'border-radius:8px 8px 0 0',
+            'background:#F3F3F3',
+            'border-bottom:none',
+            'box-shadow:none',
+            'backdrop-filter:none', '-webkit-backdrop-filter:none',
+            '-webkit-app-region:no-drag',
+            'user-select:none',
+            'transition:transform .16s ease,opacity .16s ease',
+            'zoom:calc(1 / var(--fnos-f, 1))'
+          ].filter(Boolean).join(';'));
+        } else if (__WINUI_DARK_SHELL) {
+          // WinUI 深色主窗：#05060a 纯色融合，与内容区壳色一致，无分隔线、绝不透壁纸。
+          // 几何与原主窗完全一致：36px 高（__skinHeight 34 + 2px 盖接缝）、10px 圆角、
+          // pointer-events:none 穿透、no-drag + win-drag-* 拖拽通道、zoom 全部保留。
+          // border-bottom:none；box-sizing:border-box 保证内容盒与按钮位置不变，接缝仍由 2px 覆盖。
+          __setCss(bar, [
+            'position:fixed', 'top:0', 'left:0', 'width:calc(100vw * var(--fnos-f, 1))',
+            'height:' + (__skinHeight + (__isMainWin ? 2 : 0)) + 'px',
+            'z-index:2147483647', 'display:flex', 'align-items:center',
+            'justify-content:space-between', 'box-sizing:border-box',
+            'pointer-events:none',
+            'border-radius:10px',
+            'background:#05060a',
+            'border-bottom:none',
+            'box-shadow:none',
+            'backdrop-filter:none', '-webkit-backdrop-filter:none',
+            '-webkit-app-region:no-drag',
+            'user-select:none',
+            'transition:transform .16s ease,opacity .16s ease',
+            'zoom:calc(1 / var(--fnos-f, 1))'
+          ].filter(Boolean).join(';'));
+        } else {
         __setCss(bar, [
           'position:fixed', 'top:0', 'left:0', 'width:calc(100vw * var(--fnos-f, 1))', 'height:' + (__skinHeight + (__isMainWin ? 2 : 0)) + 'px',
           'z-index:2147483647', 'display:flex', 'align-items:center',
@@ -2258,6 +2374,7 @@ module.exports = function injectTitleBar(ctx) {
           // pixels stay identical while only the page content zooms.
           'zoom:calc(1 / var(--fnos-f, 1))'
         ].filter(Boolean).join(';'));
+        }
 
         // v2.15.84: grey band at the top of the content area while the window geometry changes.
         // Four recordings analysed frame by frame (r65..r68) all show the same thing: the band is
@@ -2355,14 +2472,42 @@ module.exports = function injectTitleBar(ctx) {
 
         // 左侧：☰ 菜单按钮（弹出原系统菜单栏全部内容）
         const left = document.createElement('div');
-        __setCss(left, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:center;height:34px;padding-left:' + (isMac ? '78px' : '6px') + ';margin-left:4px;');
+        if (__WINUI_LIGHT) {
+          // WinUI 浅色变体：贴齐窗口左边缘
+          __setCss(left, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:center;height:32px;padding-left:0;margin-left:0;');
+        } else if (__WINUI_DARK_SHELL) {
+          // WinUI 深色主窗：贴齐窗口左边缘，高度用主窗 34px（非 winui-light 的 32）
+          __setCss(left, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:center;height:34px;padding-left:0;margin-left:0;');
+        } else {
+          __setCss(left, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:center;height:34px;padding-left:' + (isMac ? '78px' : '6px') + ';margin-left:4px;');
+        }
         const menuBtn = document.createElement('button');
         menuBtn.id = 'fnos-tb-menu';
         menuBtn.title = '菜单（文件/下载/视图/工具/设置/帮助）';
-        __setCss(menuBtn, 'width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0;-webkit-app-region:no-drag;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));');
-        menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.95)" stroke-width="1.5" stroke-linecap="round"/></svg>';
-        menuBtn.addEventListener('mouseenter', () => { menuBtn.style.background = 'rgba(255,255,255,0.12)'; });
-        menuBtn.addEventListener('mouseleave', () => { menuBtn.style.background = 'transparent'; });
+        if (__WINUI_LIGHT) {
+          // WinUI 浅色变体：46×32、直角、无 drop-shadow、深色 glyph
+          __setCss(menuBtn, 'width:46px;height:32px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:0;padding:0;-webkit-app-region:no-drag;');
+          menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(0,0,0,0.8956)" stroke-width="1.5" stroke-linecap="round"/></svg>';
+          // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
+          menuBtn.addEventListener('mouseenter', () => { menuBtn.style.background = 'rgba(0,0,0,0.06)'; });
+          menuBtn.addEventListener('mouseleave', () => { menuBtn.style.background = 'transparent'; });
+          menuBtn.addEventListener('mousedown', () => { menuBtn.style.background = 'rgba(0,0,0,0.10)'; });
+          menuBtn.addEventListener('mouseup', () => { menuBtn.style.background = 'rgba(0,0,0,0.06)'; });
+        } else if (__WINUI_DARK_SHELL) {
+          // WinUI 深色主窗：46×34、直角、无 drop-shadow、亮色 ☰。
+          __setCss(menuBtn, 'width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:0;padding:0;-webkit-app-region:no-drag;');
+          menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.8956)" stroke-width="1.5" stroke-linecap="round"/></svg>';
+          // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
+          menuBtn.addEventListener('mouseenter', () => { menuBtn.style.background = 'rgba(255,255,255,0.12)'; });
+          menuBtn.addEventListener('mouseleave', () => { menuBtn.style.background = 'transparent'; });
+          menuBtn.addEventListener('mousedown', () => { menuBtn.style.background = 'rgba(255,255,255,0.18)'; });
+          menuBtn.addEventListener('mouseup', () => { menuBtn.style.background = 'rgba(255,255,255,0.12)'; });
+        } else {
+          __setCss(menuBtn, 'width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0;-webkit-app-region:no-drag;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));');
+          menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.95)" stroke-width="1.5" stroke-linecap="round"/></svg>';
+          menuBtn.addEventListener('mouseenter', () => { menuBtn.style.background = 'rgba(255,255,255,0.12)'; });
+          menuBtn.addEventListener('mouseleave', () => { menuBtn.style.background = 'transparent'; });
+        }
         menuBtn.addEventListener('click', () => {
           try {
             // v3.0.69：把按钮的 CSS 矩形一并上报，主进程用它算菜单锚点（不再靠"ready 时取光标 - 18"）
@@ -2380,12 +2525,86 @@ module.exports = function injectTitleBar(ctx) {
 
         // 右侧：最小化/最大化/关闭——实心 Windows 风格，按钮可点击区域充足
         const btns = document.createElement('div');
-        __setCss(btns, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:stretch;height:34px;margin-right:8px;overflow:hidden;');
+        if (__WINUI_LIGHT) {
+          // WinUI 浅色变体：margin-right:0 → 关闭按钮贴齐窗口右边缘
+          __setCss(btns, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:stretch;height:32px;margin-right:0;overflow:hidden;');
+        } else if (__WINUI_DARK_SHELL) {
+          // WinUI 深色主窗：关闭按钮贴齐窗口右边缘，高度用主窗 34px
+          __setCss(btns, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:stretch;height:34px;margin-right:0;overflow:hidden;');
+        } else {
+          __setCss(btns, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:stretch;height:34px;margin-right:8px;overflow:hidden;');
+        }
 
         const mkBtn = (id, svg, hoverBg, tip) => {
           const b = document.createElement('button');
           b.id = id;
           b.title = tip || (id === 'fnos-tb-min' ? '最小化' : id === 'fnos-tb-max' ? '最大化/还原' : '关闭');
+          if (__WINUI_LIGHT) {
+            // WinUI 浅色变体：46×32、直角、无 drop-shadow、深色字形
+            __setCss(b, [
+              'width:46px', 'height:32px', 'border:none', 'outline:none',
+              'background:transparent', 'color:rgba(0,0,0,0.8956)',
+              'cursor:pointer', 'display:flex', 'align-items:center', 'justify-content:center',
+              'padding:0', '-webkit-app-region:no-drag', 'flex:0 0 auto',
+              'border-radius:0'
+            ].join(';'));
+            b.innerHTML = svg;
+            const svgElW = b.querySelector('svg');
+            if (svgElW) { __setCss(svgElW, 'display:block;pointer-events:none;flex-shrink:0;'); }
+            const __isCloseW = (id === 'fnos-tb-close');
+            const __pressedBgW = __isCloseW ? '#B02A1C' : 'rgba(0,0,0,0.10)';
+            const __strokeNormalW = 'rgba(0,0,0,0.8956)';
+            // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
+            b.addEventListener('mouseenter', () => {
+              b.style.background = hoverBg;
+              if (__isCloseW) {
+                // close hover：字形转白（红底上深色 ✕ 不可读）
+                try { b.querySelectorAll('path,line,rect').forEach((p) => { p.style.setProperty('stroke', '#FFFFFF', 'important'); }); } catch (_) {}
+              }
+            });
+            b.addEventListener('mouseleave', () => {
+              b.style.background = 'transparent';
+              if (__isCloseW) {
+                try { b.querySelectorAll('path,line,rect').forEach((p) => { p.style.setProperty('stroke', __strokeNormalW, 'important'); }); } catch (_) {}
+              }
+            });
+            b.addEventListener('mousedown', () => { b.style.background = __pressedBgW; });
+            b.addEventListener('mouseup', () => { b.style.background = hoverBg; });
+            return b;
+          } else if (__WINUI_DARK_SHELL) {
+            // WinUI 深色主窗：46×34、直角、无 drop-shadow、亮色字形
+            __setCss(b, [
+              'width:46px', 'height:34px', 'border:none', 'outline:none',
+              'background:transparent', 'color:rgba(255,255,255,0.8956)',
+              'cursor:pointer', 'display:flex', 'align-items:center', 'justify-content:center',
+              'padding:0', '-webkit-app-region:no-drag', 'flex:0 0 auto',
+              'border-radius:0'
+            ].join(';'));
+            b.innerHTML = svg;
+            const svgElD = b.querySelector('svg');
+            if (svgElD) { __setCss(svgElD, 'display:block;pointer-events:none;flex-shrink:0;'); }
+            const __isCloseD = (id === 'fnos-tb-close');
+            const __pressedBgD = __isCloseD ? '#B02A1C' : 'rgba(255,255,255,0.18)';
+            const __strokeNormalD = 'rgba(255,255,255,0.8956)';
+            // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
+            b.addEventListener('mouseenter', () => {
+              b.style.background = hoverBg;
+              if (__isCloseD) {
+                // close hover：字形转白（红底上深色 ✕ 不可读）
+                try { b.querySelectorAll('path,line,rect').forEach((p) => { p.style.setProperty('stroke', '#FFFFFF', 'important'); }); } catch (_) {}
+              }
+            });
+            b.addEventListener('mouseleave', () => {
+              b.style.background = 'transparent';
+              if (__isCloseD) {
+                // 历史教训：不复位的话 hover 过一次就永久白字
+                try { b.querySelectorAll('path,line,rect').forEach((p) => { p.style.setProperty('stroke', __strokeNormalD, 'important'); }); } catch (_) {}
+              }
+            });
+            b.addEventListener('mousedown', () => { b.style.background = __pressedBgD; });
+            b.addEventListener('mouseup', () => { b.style.background = hoverBg; });
+            return b;
+          }
           __setCss(b, [
             'width:46px', 'height:34px', 'border:none', 'outline:none',
             'background:transparent', 'color:#fff',
@@ -2407,12 +2626,31 @@ module.exports = function injectTitleBar(ctx) {
         // 内嵌窗（B 段）与独立跳出窗（本段）都不再有这两个入口。
         // 历史：v4.0.18 加、v4.0.20 删、v4.0.21 恢复、v4.0.28 按用户定案再次删除（且不再恢复）。
 
-        const minBtn = mkBtn('fnos-tb-min',
+        let minBtn, maxBtn, closeBtn;
+        if (__WINUI_LIGHT) {
+          // WinUI 浅色变体：10×10 / 1px 描边 glyph；close hover = #C42B1C
+          minBtn = mkBtn('fnos-tb-min',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+          maxBtn = mkBtn('fnos-tb-max',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+          closeBtn = mkBtn('fnos-tb-close',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', '#C42B1C');
+        } else if (__WINUI_DARK_SHELL) {
+          // WinUI 深色主窗：10×10 / 1px 亮色描边 glyph；close hover = #C42B1C
+          minBtn = mkBtn('fnos-tb-min',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(255,255,255,0.8956)" stroke-width="1"/></svg>', 'rgba(255,255,255,0.12)');
+          maxBtn = mkBtn('fnos-tb-max',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(255,255,255,0.8956)" stroke-width="1"/></svg>', 'rgba(255,255,255,0.12)');
+          closeBtn = mkBtn('fnos-tb-close',
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(255,255,255,0.8956)" stroke-width="1"/></svg>', '#C42B1C');
+        } else {
+        minBtn = mkBtn('fnos-tb-min',
           '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M3 8H13" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/></svg>', 'rgba(255,255,255,0.22)');
-        const maxBtn = mkBtn('fnos-tb-max',
+        maxBtn = mkBtn('fnos-tb-max',
           '<svg width="12" height="12" viewBox="0 0 16 16"><rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.2" fill="none" stroke="#fff" stroke-width="1.3"/></svg>', 'rgba(255,255,255,0.22)');
-        const closeBtn = mkBtn('fnos-tb-close',
+        closeBtn = mkBtn('fnos-tb-close',
           '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/></svg>', '#E81123');
+        }
 
         minBtn.addEventListener('click', () => { try { ipcRenderer.send('window-minimize'); } catch (_) {} });
         maxBtn.addEventListener('click', () => { try { ipcRenderer.send('window-maximize'); } catch (_) {} });
@@ -2737,7 +2975,7 @@ module.exports = function injectTitleBar(ctx) {
         // 所以直播窗跳过这条全局隐藏。
         const __argvSb = (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv : [];
         const __isLiveSb = __argvSb.indexOf('--fnos-live-window') >= 0;
-        if (!__isLiveSb && !document.getElementById('fnos-hide-sb')) {
+        if (!__isLiveSb && !__WINUI_LIGHT && !document.getElementById('fnos-hide-sb')) {
           const __sb = document.createElement('style');
           __sb.id = 'fnos-hide-sb';
           __sb.textContent = '::-webkit-scrollbar{width:0 !important;height:0 !important;display:none !important;}'
@@ -2782,7 +3020,43 @@ module.exports = function injectTitleBar(ctx) {
       // v4.0.25：壳色只给自家页面。第三方/Docker 应用页绝不写 body 底色——
       // 「暗模式正常、亮模式黑底深字」就是这条 !important 深色常量造成的。
       const __shellBgCss25 = __fnIsThirdParty25 ? '' : ('background:' + (isMac ? __MAC_SOLID_BG : __FN_SHELL_BG25) + ' !important;');
-      if (__isSettings) {
+      if (__WINUI_LIGHT) {
+        // ===== WinUI 浅色变体（设置窗）：标题栏与内容区同为 #F3F3F3，视觉上是一整块板 =====
+        // · 不输出 html.fnos-ui-transparent>body{background:rgba(5,6,10,var(--fnos-ui-a,.38))}
+        //   —— 它是「62% 透出桌面壁纸」的元凶
+        // · 不输出 __shellBgCss25（#05060a）
+        //
+        // 【窗口圆角 · 实机验证修正】
+        // Chromium 对根元素 <html> 的 clip-path 不生效：根元素背景会传播到 canvas，
+        // 而 canvas 不受根元素 clip 约束（5 组对照实验确认：普通 div 的 clip-path 有效，
+        // html/body 上一律无效）。因此圆角改由两个真实元素分摊：
+        //   上两角 → 标题栏 bar 的 border-radius:8px 8px 0 0（bar 挂在 documentElement 下，
+        //            是 fixed 元素，不随 body 的 translateY 移动，正好贴窗口上沿）
+        //   下两角 → body 的 clip-path:inset(0 round 0 0 8px 8px)（body 下沿就是窗口下沿）
+        // html 必须恢复透明 GIF 守卫：1x1 透明 GIF 阻止 body 背景传播到 canvas，
+        // 否则 canvas 会被 body 的实色铺满，圆角外无法透出桌面。
+        // body 只裁下两角而不裁上两角：body 被 translateY(32px)，若裁上角会在标题栏
+        // 下方 32px 处再出现一圈圆角接缝。
+        // · 保持 body{transform:translateY(...)} 机制不变，只改数值 34→32（账号悬浮球坐标系依赖它）
+        __padStyle.textContent = 'html{'
+          + 'overflow:hidden !important;'
+          + 'background-color:transparent !important;'
+          + 'background-image:url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") !important;'
+          + '}'
+          + 'html>body{'
+          + 'transform:translateY(var(--fnos-bar-h,32px)) !important;'
+          + 'height:calc(100vh - var(--fnos-bar-h,32px)) !important;'
+          + 'min-height:0 !important;'
+          + 'max-height:calc(100vh - var(--fnos-bar-h,32px)) !important;'
+          + 'box-sizing:border-box !important;'
+          + 'overflow-y:auto !important;'
+          + 'padding-top:0 !important;'
+          + 'margin:0 !important;'
+          + 'background:#F3F3F3 !important;'
+          + 'clip-path:inset(0 round 0 0 8px 8px) !important;'
+          + '-webkit-clip-path:inset(0 round 0 0 8px 8px) !important;'
+          + '}';
+      } else if (__isSettings) {
         // 设置窗口（settings.html，不透明窗口）：标题栏 bar 占顶部 34px。
         // v2.15.56：改用 body transform 下移 34px（而非 padding-top）——padding-top 无法约束 fixed 元素
         // 会钻到标题栏底下；transform 让全部内容（含 fixed）整体下移，标题栏独立顶部。
@@ -3111,12 +3385,17 @@ module.exports = function injectTitleBar(ctx) {
           // 用的是 Semi 自绘滚动条，于是原生条 + 自绘条并排成了两条（用户红框实测）。去掉这行，
           // 由「滚动条尺寸/配色」本身来统一外观：声明了 scrollbar-width 的应用保留自己的决定，
           // 没声明的（第三方白轨道如剪映）仍然吃到下面这套 8px 透明轨道 + 4px 圆角。
-          __scrollStyle.textContent =
-            '::-webkit-scrollbar{width:8px !important;height:8px !important;}' +
+          __scrollStyle.textContent = __WINUI_LIGHT
+            ? ('::-webkit-scrollbar{width:8px !important;height:8px !important;}'
+              + '::-webkit-scrollbar-track{background:transparent !important;}'
+              + '::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.16) !important;border-radius:4px !important;}'
+              + '::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,0.28) !important;}'
+              + '::-webkit-scrollbar-corner{background:transparent !important;}')
+            : ('::-webkit-scrollbar{width:8px !important;height:8px !important;}' +
             '::-webkit-scrollbar-track{background:transparent !important;}' +
             '::-webkit-scrollbar-thumb{background:var(--semi-color-Scrollbar, rgba(255,255,255,.12)) !important;border-radius:4px !important;}' +
             '::-webkit-scrollbar-thumb:hover{background:var(--semi-color-Scrollbar-hover, rgba(255,255,255,.2)) !important;}' +
-            '::-webkit-scrollbar-corner{background:transparent !important;}';
+            '::-webkit-scrollbar-corner{background:transparent !important;}');
           (document.head || document.documentElement).appendChild(__scrollStyle);
         } catch (_) {}
       }
@@ -3727,7 +4006,65 @@ module.exports = function injectTitleBar(ctx) {
 
         // iOS27 液态玻璃风格
         const style = document.createElement('style');
-        style.textContent = `
+        style.textContent = __WINUI_LIGHT ? `
+          #fnos-account-switcher {
+            position: fixed; left: 8px; top: 50%; transform: translateY(-50%);
+            z-index: 99999; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+          }
+          #fnos-acct-trigger {
+            width: 40px; height: 40px; display: flex; align-items: center; justify-content: center;
+            background: #FFFFFF;
+            border: 1px solid rgba(0,0,0,0.1608);
+            border-radius: 50%;
+            color: rgba(0,0,0,0.6196); cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.14);
+            user-select: none;
+            transition: background 0.25s, color 0.25s, box-shadow 0.25s, transform 0.25s;
+          }
+          #fnos-acct-trigger:hover {
+            background: #F6F6F6;
+            color: rgba(0,0,0,0.8956);
+            transform: scale(1.06);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.14);
+          }
+          #fnos-acct-trigger:active { cursor: grabbing; }
+          #fnos-acct-dropdown {
+            position: absolute; left: 40px; top: 50%; transform: translateY(-50%);
+            min-width: 200px; max-width: 280px;
+            background: #FFFFFF;
+            border: 1px solid rgba(0,0,0,0.0578);
+            border-radius: 8px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.14), 0 0 1px rgba(0,0,0,0.08);
+            padding: 8px 0;
+            transition: opacity 0.2s, transform 0.2s;
+          }
+          .fnos-acct-hidden { opacity: 0 !important; pointer-events: none !important; }
+          #fnos-account-switcher.acct-on-right #fnos-acct-dropdown { left: auto; right: 40px; }
+          .fnos-acct-header {
+            padding: 8px 16px 6px; font-size: 11px; color: rgba(0,0,0,0.4458);
+            text-transform: uppercase; letter-spacing: 0;
+          }
+          .fnos-acct-item {
+            padding: 8px 16px; cursor: pointer; font-size: 13px;
+            color: rgba(0,0,0,0.8956); display: flex; align-items: center; gap: 8px;
+            transition: background 0.15s;
+          }
+          .fnos-acct-item:hover { background: rgba(0,0,0,0.0392); }
+          .fnos-acct-item.active { color: #005A9E; }
+          .fnos-acct-item .acct-dot {
+            width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+          }
+          .fnos-acct-item.active .acct-dot { background: #0078D4; }
+          .fnos-acct-item:not(.active) .acct-dot { background: rgba(0,0,0,0.2169); }
+          .fnos-acct-item .acct-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .fnos-acct-item .acct-remove {
+            opacity: 0; font-size: 14px; color: rgba(0,0,0,0.4458);
+            transition: opacity 0.15s, color 0.15s; padding: 2px 4px;
+          }
+          .fnos-acct-item:hover .acct-remove { opacity: 1; }
+          .fnos-acct-item .acct-remove:hover { color: #C42B1C; }
+          #fnos-acct-add { color: rgba(0,0,0,0.6196); border-top: 1px solid #E0E0E0; margin-top: 4px; padding-top: 10px; }
+        ` : `
           #fnos-account-switcher {
             position: fixed; left: 8px; top: 50%; transform: translateY(-50%);
             z-index: 99999; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
@@ -3789,7 +4126,6 @@ module.exports = function injectTitleBar(ctx) {
           .fnos-acct-item .acct-remove:hover { color: #f87171; }
           #fnos-acct-add { color: rgba(255,255,255,0.5); border-top: 1px solid rgba(255,255,255,0.08); margin-top: 4px; padding-top: 10px; }
         `;
-
         // 事件绑定
         const trigger = panel.querySelector('#fnos-acct-trigger');
         const dropdown = panel.querySelector('#fnos-acct-dropdown');
@@ -4579,7 +4915,7 @@ module.exports = function injectTitleBar(ctx) {
             // 登录页），透明区域就把下层主程序桌面/桌面图标/系统监控面板整个透出来。只在全屏态补不透明
             // 底色 + min-width:100vw：不碰 html（html 透明是圆角的铁律），正常窗口态的透明与 20px 圆角
             // 完全不受影响；background-image 不动，页面自带背景图仍优先。
-            'html[data-fnos-fs="1"]>body{transform:none !important;height:100vh !important;min-height:0 !important;max-height:100vh !important;clip-path:none !important;border-radius:0 !important;padding-top:0 !important;margin-top:0 !important;min-width:100vw !important;' + (__fnIsThirdParty25 ? '' : 'background-color:' + __FN_SHELL_BG25 + ' !important;') + 'overflow-x:hidden !important;}',
+            'html[data-fnos-fs="1"]>body{transform:none !important;height:100vh !important;min-height:0 !important;max-height:100vh !important;clip-path:none !important;border-radius:0 !important;padding-top:0 !important;margin-top:0 !important;min-width:100vw !important;' + (__fnIsThirdParty25 ? '' : 'background-color:' + (__WINUI_LIGHT ? '#F3F3F3' : __FN_SHELL_BG25) + ' !important;') + 'overflow-x:hidden !important;}',
             // v3.0.52：第三方应用窗（--fnos-xapp）的让位挂在 html 的 padding-top 上（v3.0.46），
             // 全屏时必须一起放开，否则顶部仍留 34px 透明带（透出下层桌面）。只动 padding/clip-path，
             // 不给 html 补底色 —— html 透明是标题栏与 20px 圆角的铁律。

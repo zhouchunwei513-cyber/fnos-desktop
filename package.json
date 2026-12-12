@@ -86,10 +86,6 @@
     "win": {
       "extraResources": [
         {
-          "from": "mpv",
-          "to": "mpv"
-        },
-        {
           "from": "mpv-config",
           "to": "mpv-config"
         },

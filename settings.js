@@ -23,7 +23,7 @@
         options.forEach((o) => o.classList.toggle('selected', o.getAttribute('data-value') === val));
       },
       set disabled(v) {
-        if (v) { el.setAttribute('aria-disabled', 'true'); el.style.opacity = '.5'; el.style.pointerEvents = 'none'; }
+        if (v) { el.setAttribute('aria-disabled', 'true'); el.style.opacity = '.4'; el.style.pointerEvents = 'none'; }
         else { el.removeAttribute('aria-disabled'); el.style.opacity = ''; el.style.pointerEvents = ''; }
       },
       addEventListener(_type, fn) { el._changeFn = fn; },
@@ -1037,18 +1037,18 @@
           let html = '';
           const always = rt.alwaysUse === true;
           if (rt.available) {
-            html = '<div style="color:#4ade80">● MPV 播放器已就绪，应用内嵌入播放' + (always ? '（默认播放器）' : '（兜底播放器）') + '</div>' +
+            html = '<div style="color:#0F7B0F">● MPV 播放器已就绪，应用内嵌入播放' + (always ? '（默认播放器）' : '（兜底播放器）') + '</div>' +
               '<div style="opacity:.8;margin-top:4px">' + (always
                 ? '当前为默认播放模式：飞牛影视的所有视频都直接交给 MPV 播放，剧集支持上一集 / 下一集与自动连播。'
                 : '当前为兜底模式：仅当网页内核无法解码（HEVC/10bit/4K/MKV 等）时自动切换到 MPV。') + '</div>';
           } else {
-            html = '<div style="color:#f87171">● MPV 播放器不可用：' + (rt.reason || '未知原因') + '</div>' +
+            html = '<div style="color:#C42B1C">● MPV 播放器不可用：' + (rt.reason || '未知原因') + '</div>' +
               '<div style="opacity:.8;margin-top:4px">特殊编码视频仍只能依赖网页内核，可能无法播放。</div>';
           }
           if (rt.custom) {
-            html += '<div style="margin-top:6px;color:#60a5fa">● 当前使用自定义 MPV 内核：' + (rt.source || '') + '</div>';
+            html += '<div style="margin-top:6px;color:#0078D4">● 当前使用自定义 MPV 内核：' + (rt.source || '') + '</div>';
           } else if (rt.customMissing) {
-            html += '<div style="margin-top:6px;color:#fbbf24">● 自定义内核路径无效，已回退' + (rt.platform === 'darwin' ? '系统 mpv' : '内置内核') + '</div>';
+            html += '<div style="margin-top:6px;color:#9D5D00">● 自定义内核路径无效，已回退' + (rt.platform === 'darwin' ? '系统 mpv' : '内置内核') + '</div>';
           }
           html += '<div style="margin-top:6px;opacity:.85">硬件解码：' + hwLabel + ' ｜ 网络缓存：' + cacheLabel +
             ((rt.subStyle && (rt.subStyle.pos != null || rt.subStyle.size != null || rt.subStyle.scale != null))
@@ -1266,26 +1266,26 @@
   if (autostartToggle) {
     autostartToggle.addEventListener('change', async () => {
       const enabled = autostartToggle.checked;
-      if (autostartHint) { autostartHint.textContent = enabled ? '开启中...' : '关闭中...'; autostartHint.style.color = '#f0b429'; }
+      if (autostartHint) { autostartHint.textContent = enabled ? '开启中...' : '关闭中...'; autostartHint.style.color = '#9D5D00'; }
       try {
         const res = await fnosSettings.setAutoLaunch(enabled);
         if (res && res.success) {
           if (autostartHint) {
             autostartHint.textContent = res.msg || (enabled ? '已开启开机自启' : '已关闭开机自启');
-            autostartHint.style.color = '#4ade80';
+            autostartHint.style.color = '#0F7B0F';
           }
         } else {
           autostartToggle.checked = !enabled; // 回滚
           if (autostartHint) {
             autostartHint.textContent = res?.msg || '操作失败';
-            autostartHint.style.color = '#f87171';
+            autostartHint.style.color = '#C42B1C';
           }
         }
       } catch (err) {
         autostartToggle.checked = !enabled;
         if (autostartHint) {
           autostartHint.textContent = err?.message || '操作失败';
-          autostartHint.style.color = '#f87171';
+          autostartHint.style.color = '#C42B1C';
         }
       }
     });
@@ -1295,19 +1295,19 @@
   if (keepLoginToggle) {
     keepLoginToggle.addEventListener('change', async () => {
       const on = keepLoginToggle.checked;
-      if (keepLoginHint) { keepLoginHint.textContent = on ? '已开启：正在保持登录…' : '已关闭：退出后将不再保持登录'; keepLoginHint.style.color = '#f0b429'; }
+      if (keepLoginHint) { keepLoginHint.textContent = on ? '已开启：正在保持登录…' : '已关闭：退出后将不再保持登录'; keepLoginHint.style.color = '#9D5D00'; }
       try {
         const res = await fnosSettings.setKeepLogin(on);
         if (keepLoginHint) {
           keepLoginHint.textContent = on
             ? '已开启：主程序、桌面内应用、快捷方式应用都会保持登录'
             : '已关闭：下次退出客户端后需要重新登录';
-          keepLoginHint.style.color = '#4ade80';
+          keepLoginHint.style.color = '#0F7B0F';
         }
         if (!res || res.ok !== true) throw new Error('保存失败');
       } catch (err) {
         keepLoginToggle.checked = !on;
-        if (keepLoginHint) { keepLoginHint.textContent = (err && err.message) || '操作失败'; keepLoginHint.style.color = '#f87171'; }
+        if (keepLoginHint) { keepLoginHint.textContent = (err && err.message) || '操作失败'; keepLoginHint.style.color = '#C42B1C'; }
       }
     });
   }
@@ -1349,18 +1349,18 @@
             autostartToggle.checked = !!res.data;
             if (autostartHint) {
               autostartHint.textContent = res.data ? '已开启开机自启' : '未开启开机自启';
-              autostartHint.style.color = res.data ? '#4ade80' : '#f0b429';
+              autostartHint.style.color = res.data ? '#0F7B0F' : '#9D5D00';
             }
           } else {
             if (autostartHint) {
               autostartHint.textContent = res?.msg || '无法获取自启状态';
-              autostartHint.style.color = '#f0b429';
+              autostartHint.style.color = '#9D5D00';
             }
           }
         } catch (err) {
           if (autostartHint) {
             autostartHint.textContent = err?.message || '加载失败';
-            autostartHint.style.color = '#f0b429';
+            autostartHint.style.color = '#9D5D00';
           }
         }
       }
@@ -1401,9 +1401,9 @@
           const item = document.createElement('div');
           item.className = 'account-item' + (acct.isActive ? ' active' : '');
           item.innerHTML = `
-            <span class="acct-status" style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${acct.isActive ? '#4ade80' : 'rgba(255,255,255,0.2)'}"></span>
+            <span class="acct-status" style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${acct.isActive ? '#0F7B0F' : 'rgba(0,0,0,0.2169)'}"></span>
             <div class="acct-info">
-              <div class="acct-name">${acct.label || acct.origin || '未知账号'}${acct.isActive ? ' <span style="font-size:11px;color:#4ade80">(当前)</span>' : ''}</div>
+              <div class="acct-name">${acct.label || acct.origin || '未知账号'}${acct.isActive ? ' <span style="font-size:11px;color:#0F7B0F">(当前)</span>' : ''}</div>
               <div class="acct-addr">${acct.origin || ''}</div>
             </div>
             <div class="acct-actions">
@@ -1529,7 +1529,7 @@
         const iconSrc = app.iconPath ? ('file://' + app.iconPath) : '';
         card.innerHTML = 
           '<label class="app-pick" style="display:flex;align-items:center;padding-right:2px">' +
-            '<input type="checkbox" class="app-sel" data-app-id="' + (app.appId || '') + '" checked style="width:17px;height:17px;cursor:pointer" />' +
+            '<input type="checkbox" class="app-sel" data-app-id="' + (app.appId || '') + '" checked />' +
           '</label>' +
           (iconSrc ? '<img class="app-card-icon" src="' + iconSrc + '" onerror="this.style.display=\'none\'" />' : '<div class="app-card-icon"></div>') +
           '<div class="app-card-info">' +
@@ -1709,21 +1709,21 @@
     // 先临时保存当前输入值用于测试
     await fnosSettings.setFpkApi({ enabled: fpkEnabled.checked, host: fpkHost.value.trim(), port: Number(fpkPort.value) || 18080 });
     fpkStatus.textContent = '正在测试连接...';
-    fpkStatus.style.color = '#94a3b8';
+    fpkStatus.style.color = 'rgba(0,0,0,0.4458)';
     const result = await fnosSettings.testFpkApi();
     if (result.ok) {
       fpkStatus.textContent = `连接成功！FPK 版本: ${result.version}`;
-      fpkStatus.style.color = '#4ade80';
+      fpkStatus.style.color = '#0F7B0F';
     } else {
       fpkStatus.textContent = `连接失败: ${result.error}`;
-      fpkStatus.style.color = '#f87171';
+      fpkStatus.style.color = '#C42B1C';
     }
   });
   fpkSave?.addEventListener('click', async () => {
     const host = fpkHost.value.trim();
     if (!host) {
       fpkStatus.textContent = '请填写 FPK 服务地址';
-      fpkStatus.style.color = '#f87171';
+      fpkStatus.style.color = '#C42B1C';
       return;
     }
     await fnosSettings.setFpkApi({
@@ -1732,7 +1732,7 @@
       port: Number(fpkPort.value) || 18080,
     });
     fpkStatus.textContent = '配置已保存';
-    fpkStatus.style.color = '#4ade80';
+    fpkStatus.style.color = '#0F7B0F';
   });
 
   // v4.0.36：清理应用缓存（设置 → 维护）。只清缓存，不动 Cookie/localStorage，登录态保留。

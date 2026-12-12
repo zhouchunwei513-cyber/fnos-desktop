@@ -6,22 +6,17 @@
 <title>页面打不开</title>
 <style>
   :root{
-    --bg:#ffffff; --fg:#141821; --muted:#5c6675; --line:#e6e9ef; --card:#ffffff;
-    --soft:#f6f7fa; --accent:#e5484d; --accent-soft:#fdecec; --primary:#2563eb; --primary-fg:#fff;
-    --shadow:0 10px 30px rgba(15,23,42,.07);
-  }
-  @media (prefers-color-scheme: dark){
-    :root{
-      --bg:#101319; --fg:#e9ecf2; --muted:#98a3b5; --line:#232a36; --card:#161b23;
-      --soft:#1b212b; --accent:#ff6b6b; --accent-soft:#2a1a1c; --primary:#3b82f6; --primary-fg:#fff;
-      --shadow:0 12px 36px rgba(0,0,0,.45);
-    }
+    --bg:#F3F3F3; --fg:rgba(0,0,0,0.8956); --muted:rgba(0,0,0,0.6062);
+    --line:rgba(0,0,0,0.12); --card:#FFFFFF; --soft:#F9F9F9;
+    --accent:#C42B1C; --accent-soft:rgba(196,43,28,.10);
+    --primary:#0078D4; --primary-fg:#FFFFFF;
+    --shadow:0 2px 8px rgba(0,0,0,0.10);
   }
   *{box-sizing:border-box}
   html,body{height:100%}
   body{
     margin:0; background:var(--bg); color:var(--fg);
-    font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    font:14px/1.65 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;
     /* 内容比窗口高时必须能滚动：align-items:center 在溢出场景会把卡片顶部裁掉（900x566 实测），
        所以用 flex-start + 卡片 margin:auto 实现"内容少时居中、内容多时从顶部开始滚"。 */
@@ -31,7 +26,7 @@
   .card{
     margin:auto 0; flex:0 0 auto;
     width:100%; max-width:660px; background:var(--card); border:1px solid var(--line);
-    border-radius:16px; box-shadow:var(--shadow); padding:26px 28px 22px;
+    border-radius:8px; box-shadow:var(--shadow); padding:24px 28px 22px;
   }
   .head{display:flex; gap:16px; align-items:flex-start}
   .ic{
@@ -39,7 +34,7 @@
     display:flex; align-items:center; justify-content:center; color:var(--accent);
   }
   .ic svg{width:24px;height:24px}
-  h1{margin:2px 0 4px; font-size:19px; font-weight:650; letter-spacing:.2px}
+  h1{margin:2px 0 4px; font-size:20px; font-weight:600; letter-spacing:.2px}
   .sub{margin:0; color:var(--muted); font-size:12.5px; word-break:break-all}
   .sub b{color:var(--fg); font-weight:600}
   .errbar{
@@ -48,7 +43,7 @@
   }
   .errbar .code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px; color:var(--accent)}
   .errbar .tip{color:var(--muted); font-size:12.5px}
-  h2{margin:22px 0 10px; font-size:13px; font-weight:650; color:var(--muted); letter-spacing:.4px}
+  h2{margin:22px 0 10px; font-size:14px; font-weight:600; color:var(--muted); letter-spacing:.4px}
   ol{margin:0; padding:0; list-style:none; counter-reset:r}
   li{
     counter-increment:r; position:relative; padding:0 0 0 30px; margin:0 0 12px;
@@ -64,18 +59,20 @@
   li.hot::before{background:var(--accent-soft); border-color:transparent; color:var(--accent)}
   .acts{display:flex; gap:10px; margin-top:22px; flex-wrap:wrap}
   button{
-    font:inherit; font-size:13px; padding:9px 16px; border-radius:9px; cursor:pointer;
-    border:1px solid var(--line); background:var(--soft); color:var(--fg); transition:.15s;
+    font:inherit; font-size:14px; height:32px; padding:0 16px; border-radius:4px; cursor:pointer;
+    border:1px solid var(--line); background:#FFFFFF; color:var(--fg); transition:.15s;
   }
-  button:hover{border-color:var(--muted)}
-  button.primary{background:var(--primary); border-color:transparent; color:var(--primary-fg)}
-  button.primary:hover{filter:brightness(1.08)}
+  button:hover{background:var(--soft)}
+  button:active{background:rgba(0,0,0,0.10)}
+  button.primary{background:var(--primary); border-color:var(--primary); color:var(--primary-fg)}
+  button.primary:hover{background:#006CBE; border-color:#006CBE}
   button:disabled{opacity:.55; cursor:default}
   .foot{margin:16px 0 0; color:var(--muted); font-size:12px; line-height:1.7}
   .foot code{font-family:ui-monospace,Menlo,Consolas,monospace; background:var(--soft); padding:1px 5px; border-radius:4px; font-size:11.5px}
   .toast{
     position:fixed; left:50%; bottom:26px; transform:translate(-50%,10px); opacity:0;
-    background:rgba(20,24,33,.92); color:#fff; padding:8px 16px; border-radius:8px; font-size:12.5px;
+    background:#FFFFFF; color:var(--fg); border:1px solid var(--line);
+    box-shadow:var(--shadow); padding:8px 16px; border-radius:8px; font-size:12px;
     transition:.22s; pointer-events:none;
   }
   .toast.on{opacity:1; transform:translate(-50%,0)}

@@ -6,13 +6,13 @@
 <title>FNOS · 电视直播</title>
 <style>
   :root{
-    --bg:#0b0d12; --panel:#13171f; --panel2:#1a2029; --line:#262d3a;
-    --txt:#e6edf3; --muted:#8b949e; --brand:#3377ff; --brand2:#5a93ff;
-    --ok:#3fb950; --warn:#d29922; --err:#f85149;
+    --bg:#F3F3F3; --panel:#FFFFFF; --panel2:#F9F9F9; --line:rgba(0,0,0,0.12);
+    --txt:rgba(0,0,0,0.8956); --muted:rgba(0,0,0,0.6062); --brand:#0078D4; --brand2:#006CBE;
+    --ok:#0078D4; --warn:rgba(0,0,0,0.4458); --err:#C42B1C;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%;width:100%;overflow:hidden;background:var(--bg);color:var(--txt);
-    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+    font:14px/1.5 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif}
   /* v1.60：为悬浮自定义标题栏预留 34px 顶部空间，侧栏/视频区/控制条整体下移，
      节目单✕等顶部按钮不再与窗口✕重叠；标题栏下方即播放器黑底 */
   #app{display:flex;height:100%;width:100%;box-sizing:border-box}
@@ -20,10 +20,10 @@
   /* 左侧频道栏 */
   #sidebar{width:300px;min-width:300px;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line)}
   #sideHead{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
-  #sideHead .title{font-size:15px;font-weight:700;letter-spacing:.3px;display:flex;align-items:center;gap:8px}
+  #sideHead .title{font-size:15px;font-weight:600;letter-spacing:.3px;display:flex;align-items:center;gap:8px}
   #lineTabs{display:flex;gap:4px}
   #lineTabs .ltab{flex:1;text-align:center;padding:5px 0;font-size:12px;border-radius:6px;cursor:pointer;color:var(--muted);background:var(--panel2);border:1px solid var(--line)}
-  #lineTabs .ltab.active{color:#fff;border-color:var(--brand);background:#1b2a45}
+  #lineTabs .ltab.active{color:var(--brand);border-color:var(--brand);background:rgba(0,120,212,.10)}
   #search{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:7px 10px;font-size:13px;outline:none}
   #search:focus{border-color:var(--brand)}
   #chScroll{flex:1;overflow-y:auto}
@@ -36,7 +36,7 @@
   .chlist{max-height:340px;overflow-y:auto}
   .ch{display:flex;align-items:center;gap:9px;padding:8px 14px;cursor:pointer;border-left:3px solid transparent}
   .ch:hover{background:var(--panel2)}
-  .ch.active{background:#16233d;border-left-color:var(--brand)}
+  .ch.active{background:rgba(0,120,212,.10);border-left-color:var(--brand)}
   .ch .logo{width:26px;height:26px;border-radius:5px;object-fit:contain;background:var(--panel2);flex:0 0 auto}
   .ch .logo-ph{width:26px;height:26px;border-radius:5px;background:var(--panel2);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;flex:0 0 auto}
   .ch .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
@@ -52,10 +52,10 @@
   #videoArea{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-width:0;background:#000;overflow:hidden}
   video{width:100%;height:100%;object-fit:contain;background:#000;display:block}
   #placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);gap:12px;text-align:center;padding:24px}
-  #placeholder .big{font-size:17px;color:#c9d1d9;font-weight:600}
+  #placeholder .big{font-size:17px;color:var(--txt);font-weight:600}
   #placeholder .sub{font-size:13px;max-width:420px;line-height:1.7}
   #placeholder .err{color:var(--err)}
-  .spinner{width:30px;height:30px;border:3px solid rgba(255,255,255,.15);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}
+  .spinner{width:30px;height:30px;border:3px solid rgba(0,0,0,0.12);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
 
   /* 播放控制条 */
@@ -68,32 +68,32 @@
   button.ctl:hover{border-color:var(--brand)}
   button.ctl:disabled{opacity:.45;cursor:not-allowed}
   #fsBtn{font-size:15px;padding:6px 12px}
-  button.ctl.on{border-color:var(--err);color:#ff8080;background:#2a1416}
-  button.ctl.active{border-color:var(--brand);color:#fff;background:#16233d}
+  button.ctl.on{border-color:var(--err);color:var(--err);background:#FFFFFF}
+  button.ctl.active{border-color:var(--brand);color:var(--brand);background:rgba(0,120,212,.10)}
 
   /* v1.23.0：侧边栏折叠 */
   #sidebar{transition:width .18s ease,min-width .18s ease;overflow:hidden}
   #app.sb-collapsed #sidebar{width:0;min-width:0;border-right:0}
-  #sideToggle{position:absolute;top:10px;left:10px;z-index:30;background:rgba(19,23,31,.92);
+  #sideToggle{position:absolute;top:10px;left:10px;z-index:30;background:#FFFFFF;
     border:1px solid var(--line);color:var(--txt);border-radius:7px;width:34px;height:34px;
     display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px;line-height:1}
   #sideToggle:hover{border-color:var(--brand)}
 
   /* v1.23.0：EPG 节目单面板（v1.23.7：右侧全高停靠，与视频横向并排，不遮挡画面） */
-  #epgPanel{flex:0 0 0;width:0;background:rgba(13,16,22,.98);
+  #epgPanel{flex:0 0 0;width:0;background:#FFFFFF;
     border-left:1px solid var(--line);display:none;flex-direction:column;
     overflow:hidden;min-height:0;transition:flex-basis .18s ease,width .18s ease}
   #epgPanel.open{display:flex;flex:0 0 340px;width:340px}
   @media (max-width:1100px){ #epgPanel.open{flex:0 0 300px;width:300px} }
   @media (max-width:720px){ #epgPanel.open{flex:0 0 78%;width:78%} }
   #epgHead{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
-  #epgHead .t{font-weight:700;font-size:14px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #epgHead .t{font-weight:600;font-size:14px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #epgHead .x{background:transparent;border:0;color:var(--muted);font-size:18px;cursor:pointer;line-height:1;padding:0 4px}
   #epgHead .x:hover{color:var(--txt)}
   #epgList{flex:1;overflow-y:auto;padding:6px}
   .epg-item{padding:9px 11px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
   .epg-item:hover{background:var(--panel2)}
-  .epg-item.now{background:#16233d;border-color:var(--brand)}
+  .epg-item.now{background:rgba(0,120,212,.10);border-color:var(--brand)}
   .epg-item.past{opacity:.5}
   .epg-item .ti{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);margin-bottom:3px}
   .epg-item .nm{font-size:13.5px;color:var(--txt);white-space:normal;line-height:1.4}
@@ -108,20 +108,20 @@
   @keyframes recpulse{0%,100%{opacity:1}50%{opacity:.3}}
 
   /* 状态栏 */
-  #statusBar{flex:0 0 auto;background:#0e1117;border-top:1px solid var(--line);padding:7px 16px;display:flex;align-items:center;gap:16px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+  #statusBar{flex:0 0 auto;background:#F9F9F9;border-top:1px solid var(--line);padding:7px 16px;display:flex;align-items:center;gap:16px;font-size:12px;color:var(--muted);flex-wrap:wrap}
   .stat{display:flex;align-items:center;gap:6px}
   .stat .k{color:var(--muted)}
-  .stat .v{color:#c9d1d9;font-variant-numeric:tabular-nums}
+  .stat .v{color:var(--txt);font-variant-numeric:tabular-nums}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
-  .dot.on{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+  .dot.on{background:var(--ok)}
   .dot.off{background:var(--err)}
   #proxyHint{margin-left:auto;display:flex;gap:10px;align-items:center}
   #proxyHint button{background:transparent;border:0;color:var(--brand);cursor:pointer;font-size:11.5px;text-decoration:underline}
 
   /* 滚动条 */
   ::-webkit-scrollbar{width:9px;height:9px}
-  ::-webkit-scrollbar-thumb{background:rgba(120,130,150,.35);border-radius:6px}
-  ::-webkit-scrollbar-thumb:hover{background:rgba(120,130,150,.55)}
+  ::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.20);border-radius:6px}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,0.30)}
 </style>
 </head>
 <body>
@@ -164,7 +164,7 @@
       </div>
     </div>
     <div id="ctrlBar">
-      <div id="nowPlaying"><span id="npName">未播放</span><span class="grp" id="npGroup"></span><span id="npEngine" style="display:none;font-size:11px;padding:1px 7px;border-radius:8px;background:rgba(244,107,149,.18);color:#f46b95;margin-left:8px;vertical-align:middle">网页播放器</span></div>
+      <div id="nowPlaying"><span id="npName">未播放</span><span class="grp" id="npGroup"></span><span id="npEngine" style="display:none;font-size:12px;padding:1px 7px;border-radius:4px;background:rgba(0,120,212,.10);color:#0078D4;margin-left:8px;vertical-align:middle">网页播放器</span></div>
       <div class="ctl-group">
         <label>倍速</label>
         <select id="rateSel">
@@ -275,7 +275,7 @@ function vlcBindEvents() {
         const vid = $('#video');
         if (vid) vid.style.visibility = 'hidden';
         const badge = $('#npEngine');
-        if (badge) { badge.style.display = 'inline-block'; badge.textContent = 'VLC 内核'; badge.style.color = '#f46b95'; }
+        if (badge) { badge.style.display = 'inline-block'; badge.textContent = 'VLC 内核'; badge.style.color = '#0078D4'; }
       } else if (t === 'opening') {
         setPh('VLC 正在加载流…', currentCh ? currentCh.name : '', false, true);
       } else if (t === 'buffering') {
@@ -831,7 +831,7 @@ function playWithHls(ch) {
     }
     setPh('', '');
     const badge = $('#npEngine');
-    if (badge) { badge.style.display = 'inline-block'; badge.textContent = '网页播放器'; badge.style.color = '#8ab4f8'; }
+    if (badge) { badge.style.display = 'inline-block'; badge.textContent = '网页播放器'; badge.style.color = '#0078D4'; }
   };
   const onError = (msg) => {
     logPlay('ERROR', 'play fatal', { reason: msg || '', elapsedMs: elapsed(), hevc: HEVC_SUPPORTED });

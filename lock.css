@@ -1,12 +1,42 @@
-/* 锁屏页样式 — 透明玻璃 + 彩虹光带（v1.10.0：修复透明不生效与内容被裁切） */
+/* ==========================================================================
+   FNOS 锁屏页 — 浅色 WinUI（Global Light WinUI 规范）
+   原则：无极光 / 无渐变 / 无毛玻璃 / 无彩色发光 / 字重只用 400 / 600
+   ========================================================================== */
+
+:root {
+  /* ---------- 表面 / 背景 ---------- */
+  --wui-bg:           #F3F3F3;
+  --wui-surface:      #FFFFFF;
+  --wui-surface-2:    #F9F9F9;
+  --wui-stroke:       rgba(0,0,0,0.12);
+  --wui-stroke-soft:  rgba(0,0,0,0.06);
+
+  /* ---------- 文本 ---------- */
+  --wui-text:         rgba(0,0,0,0.8956);
+  --wui-text-2:       rgba(0,0,0,0.6062);
+  --wui-text-3:       rgba(0,0,0,0.4458);
+  --wui-text-on-accent: #FFFFFF;
+
+  /* ---------- 强调 / 危险 ---------- */
+  --wui-accent:       #0078D4;
+  --wui-accent-hover: #006CBE;
+  --wui-accent-press: #005A9E;
+  --wui-danger:       #C42B1C;
+  --wui-danger-press: #A4262C;
+
+  --font: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
   width: 100%;
-  background: transparent;
-  color: #e9efff;
-  font-family: "PingFang SC", "Microsoft YaHei", "HarmonyOS Sans SC",
-               "Source Han Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  height: 100%;
+  background: var(--wui-bg);
+  color: var(--wui-text);
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 400;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
@@ -17,90 +47,59 @@ html, body {
   position: relative;
   width: 100vw; height: 100vh;
   display: flex; align-items: center; justify-content: center;
-  background: transparent;
+  background: var(--wui-bg);
   padding: 24px 16px;
 }
 
-/* 暗色蒙层：在桌面之上、光带之下，保证锁屏上文字可读，但仍保留透明质感 */
+/* 浅色底：替代原暗色蒙层 / 极光 */
 .scrim {
   position: fixed; inset: 0; z-index: 0;
-  background: radial-gradient(ellipse at 50% 40%, rgba(8,10,22,.42), rgba(5,6,10,.78) 70%);
+  background: var(--wui-bg);
   pointer-events: none;
 }
 
-/* v2.15.48：移除 SVG feGaussianBlur 极光光斑（lock.html/settings.html 的 .aurora-svg），
-   改用纯 CSS radial-gradient 四色光斑（粉黄青紫）。根因：客户端 v2.15.36 起
-   disable-gpu-compositing（CPU 合成），SVG filter（feGaussianBlur stdDeviation=30）在
-   CPU 合成下把彩色光斑灰化，设置页/锁屏页背景呈现"灰蒙蒙"遮罩（用户反馈）。纯 CSS
-   radial-gradient 在 CPU 合成下仍正确渲染彩色，实测 --disable-gpu 下彩色恢复、灰蒙消失。 */
-.aurora {
-  position: fixed; inset: 0; z-index: 0;
-  background:
-    radial-gradient(ellipse 60% 45% at 30% 85%, rgba(255,91,140,.30), transparent 70%),
-    radial-gradient(ellipse 55% 42% at 62% 72%, rgba(255,209,102,.28), transparent 70%),
-    radial-gradient(ellipse 60% 45% at 78% 88%, rgba(67,231,255,.30), transparent 70%),
-    radial-gradient(ellipse 55% 42% at 25% 50%, rgba(139,107,255,.28), transparent 70%),
-    radial-gradient(ellipse at 50% 120%, rgba(120,90,255,.18), transparent 60%),
-    radial-gradient(ellipse at 100% 0%, rgba(67,231,255,.12), transparent 55%);
-  overflow: hidden;
-}
-.aurora::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background-image: radial-gradient(rgba(255,255,255,.05) 1px, transparent 1px);
-  background-size: 3px 3px; opacity: .18;
-}
-@keyframes drift {
-  0%   { transform: translate3d(-2%, -1%, 0) rotate(-2deg) scale(1.05); }
-  50%  { transform: translate3d(2%, 1%, 0) rotate(1.5deg) scale(1.12); }
-  100% { transform: translate3d(-1%, 2%, 0) rotate(-1deg) scale(1.08); }
-}
-
+/* 卡片：替代原 .glass 毛玻璃 */
 .glass {
-  background: linear-gradient(155deg, rgba(255,255,255,.09), rgba(255,255,255,.02));
-  border: 1px solid rgba(255,255,255,.18);
-  border-top-color: rgba(255,255,255,.35);
-  box-shadow:
-    0 24px 60px -12px rgba(0,0,0,.65),
-    inset 0 1px 0 rgba(255,255,255,.35),
-    inset 0 -1px 0 rgba(0,0,0,.25);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  background: var(--wui-surface);
+  border: 1px solid var(--wui-stroke);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.10);
 }
 
 .lock-card {
   position: relative; z-index: 1;
   width: 420px;
   max-width: calc(100vw - 48px);
-  padding: 40px 36px 28px;
-  border-radius: 28px;
+  padding: 36px;
+  border-radius: 8px;
   text-align: center;
-  animation: pop .4s cubic-bezier(.2,.9,.3,1.2);
+  animation: pop .24s ease both;
 }
 @keyframes pop {
-  from { opacity: 0; transform: translateY(8px) scale(.96); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
 }
 
 .lock-logo {
-  width: 84px; height: 84px;
+  width: 64px; height: 64px;
   margin: 0 auto 18px;
   display: flex; align-items: center; justify-content: center;
-  border-radius: 24px;
-  background: linear-gradient(145deg, rgba(255,255,255,.15), rgba(255,255,255,.04));
-  border: 1px solid rgba(255,255,255,.22);
-  box-shadow: 0 10px 30px -8px rgba(124,131,255,.55), inset 0 1px 0 rgba(255,255,255,.4);
+  border-radius: 8px;
+  background: var(--wui-surface-2);
+  border: 1px solid var(--wui-stroke-soft);
 }
-.lock-logo svg { display: block; filter: drop-shadow(0 6px 16px rgba(124,131,255,.5)); }
+.lock-logo svg { display: block; }
 
 .lock-title {
-  font-size: 26px; font-weight: 800; letter-spacing: 3px;
-  background: linear-gradient(90deg, #aef0ff 0%, #bcb6ff 50%, #ffb3e0 100%);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--wui-text);
 }
 .lock-subtitle {
   margin-top: 8px;
-  font-size: 13px; font-weight: 600; letter-spacing: 2px;
-  color: rgba(233,239,255,.62);
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--wui-text-2);
 }
 
 .lock-form {
@@ -112,90 +111,77 @@ html, body {
 .glass-input {
   position: relative;
   display: flex; align-items: center;
-  height: 48px; padding: 0 16px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02));
-  border: 1px solid rgba(255,255,255,.18);
-  transition: border-color .2s, box-shadow .2s, background .2s;
+  height: 32px; padding: 0 12px;
+  border-radius: 4px;
+  background: var(--wui-surface);
+  border: 1px solid var(--wui-stroke);
+  transition: border-color .15s, box-shadow .15s;
 }
 .glass-input:focus-within {
-  border-color: rgba(124,236,255,.7);
-  box-shadow: 0 0 0 4px rgba(124,236,255,.18), 0 8px 26px -8px rgba(124,236,255,.5);
-  background: linear-gradient(180deg, rgba(124,236,255,.1), rgba(255,255,255,.03));
+  border-color: var(--wui-accent);
+  box-shadow: 0 0 0 2px rgba(0,120,212,.18);
 }
 .glass-input input {
   flex: 1; min-width: 0;
   background: transparent; border: 0; outline: none;
-  color: #f2f6ff; font-size: 15px; font-weight: 600; letter-spacing: 1px;
+  color: var(--wui-text); font-size: 14px; font-weight: 400; letter-spacing: 0;
   height: 100%;
 }
-.glass-input input::placeholder { color: rgba(233,239,255,.4); font-weight: 500; }
+.glass-input input::placeholder { color: var(--wui-text-3); }
 
 .eye {
   background: transparent; border: 0; cursor: pointer;
-  color: rgba(233,239,255,.55); padding: 6px;
+  color: var(--wui-text-2); padding: 4px;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 10px; transition: color .2s, background .2s;
+  border-radius: 4px; transition: color .15s, background .15s;
 }
-.eye:hover { color: #aef0ff; background: rgba(255,255,255,.06); }
+.eye:hover { color: var(--wui-accent); background: var(--wui-surface-2); }
 
 .lock-error {
   margin-top: -4px;
-  padding: 8px 12px; border-radius: 10px;
-  background: rgba(255,90,120,.12);
-  border: 1px solid rgba(255,90,120,.35);
-  color: #ffb3c2; font-size: 12px; font-weight: 600;
+  padding: 8px 12px; border-radius: 4px;
+  background: rgba(196,43,28,.08);
+  border: 1px solid rgba(196,43,28,.30);
+  color: var(--wui-danger); font-size: 12px; font-weight: 400;
 }
 
-.lock-btn { margin-top: 6px; height: 50px; border-radius: 14px; font-size: 16px; }
+.lock-btn { margin-top: 6px; height: 36px; border-radius: 4px; font-size: 14px; }
 
 .btn-primary {
-  position: relative;
-  border: 0; border-radius: 22px;
-  font-weight: 800; letter-spacing: 8px;
-  color: #04131f;
-  background: linear-gradient(90deg, #7cecff, #7c83ff, #ff6bcb);
-  background-size: 200% 100%;
+  border: 0; border-radius: 4px;
+  font-weight: 600; letter-spacing: 2px;
+  color: var(--wui-text-on-accent);
+  background: var(--wui-accent);
+  height: 36px;
   cursor: pointer;
-  overflow: hidden;
-  box-shadow: 0 14px 30px -10px rgba(124,131,255,.7), inset 0 1px 0 rgba(255,255,255,.55);
-  transition: transform .15s, box-shadow .2s, background-position .6s;
+  transition: background .15s;
 }
-.btn-primary:hover { background-position: 100% 0; transform: translateY(-1px); }
-.btn-primary:active { transform: translateY(0); }
-.btn-primary::after {
-  content: ""; position: absolute; top: 0; left: -60%;
-  width: 40%; height: 100%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,.6), transparent);
-  transform: skewX(-20deg);
-  animation: sweep 3.5s ease-in-out infinite;
-}
-@keyframes sweep {
-  0% { left: -60%; } 55% { left: 120%; } 100% { left: 120%; }
-}
-.btn-label { position: relative; z-index: 1; }
+.btn-primary:hover { background: var(--wui-accent-hover); }
+.btn-primary:active { background: var(--wui-accent-press); }
+.btn-primary:disabled { cursor: progress; opacity: .7; }
+.btn-label { position: relative; }
 
 .btn-ghost {
-  height: 44px; padding: 0 20px;
-  border-radius: 22px;
-  background: rgba(255,255,255,.06);
-  border: 1px solid rgba(255,255,255,.18);
-  color: #e9efff; font-weight: 700; letter-spacing: 2px;
+  height: 32px; padding: 0 16px;
+  border-radius: 4px;
+  background: var(--wui-surface);
+  border: 1px solid var(--wui-stroke);
+  color: var(--wui-text); font-weight: 600; letter-spacing: 0;
   cursor: pointer;
-  transition: background .2s, border-color .2s;
+  transition: background .15s;
 }
-.btn-ghost:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.32); }
+.btn-ghost:hover { background: var(--wui-surface-2); }
 
 .setup-actions {
   display: flex; gap: 12px; margin-top: 4px;
 }
-.setup-actions .btn-primary { flex: 1; height: 44px; font-size: 14px; }
+.setup-actions .btn-primary { flex: 1; height: 32px; font-size: 14px; }
 .setup-actions .btn-ghost { flex: 0 0 120px; }
 
 .lock-meta {
   margin-top: 24px;
-  font-size: 11px; font-weight: 600; letter-spacing: 2px;
-  color: rgba(233,239,255,.4);
+  font-size: 12px; font-weight: 400;
+  color: var(--wui-text-2);
   display: flex; align-items: center; justify-content: center; gap: 8px;
 }
 .lock-meta .dot { opacity: .5; }
@@ -203,32 +189,32 @@ html, body {
 .link-btn {
   margin-top: 10px;
   background: transparent; border: 0; cursor: pointer;
-  color: rgba(174,240,255,.75);
-  font-size: 12px; font-weight: 700; letter-spacing: 2px;
-  padding: 6px 10px; border-radius: 8px;
+  color: var(--wui-accent);
+  font-size: 12px; font-weight: 600; letter-spacing: 0;
+  padding: 6px 10px; border-radius: 4px;
   transition: color .15s, background .15s;
 }
-.link-btn:hover { color: #aef0ff; background: rgba(124,236,255,.08); }
+.link-btn:hover { background: rgba(0,120,212,.08); }
 
-/* v1.10.4: 极简启动锁屏 —— 只保留密码输入框和解锁按钮 */
+/* 极简启动锁屏：只保留密码输入框 + 解锁按钮 */
 .lock-card-minimal {
   width: 360px;
-  padding: 28px 28px 24px;
-  border-radius: 22px;
+  padding: 28px;
+  border-radius: 8px;
 }
 .lock-card-minimal .lock-form { margin-top: 0; gap: 14px; }
-.lock-card-minimal .input-wrap { height: 50px; }
+.lock-card-minimal .input-wrap { height: 32px; }
 .lock-card-minimal .glass-input input {
-  font-size: 15px;
-  letter-spacing: 2px;
+  font-size: 14px;
+  letter-spacing: 0;
   text-align: center;
 }
 .lock-card-minimal .glass-input .eye { right: 14px; }
 .lock-card-minimal .lock-btn {
-  height: 48px;
+  height: 36px;
   font-size: 14px;
-  letter-spacing: 8px;
-  text-indent: 8px;
+  letter-spacing: 2px;
+  text-indent: 2px;
 }
 .lock-card-minimal #setup-form .lock-title {
   text-align: center;

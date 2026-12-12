@@ -6,19 +6,19 @@
 <title>FNOS · 外部播放器</title>
 <style>
   :root {
-    --bg: #0b0d12;
-    --panel: #151922;
-    --fg: #e8ecf3;
-    --muted: #8b93a7;
-    --accent: #f46b95;
-    --ok: #4ade80;
-    --err: #f87171;
+    --bg: #F3F3F3;
+    --panel: #FFFFFF;
+    --fg: rgba(0,0,0,0.8956);
+    --muted: rgba(0,0,0,0.6062);
+    --accent: #0078D4;
+    --ok: #0078D4;
+    --err: #C42B1C;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100%;
-    background: #000; color: var(--fg);
-    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg); color: var(--fg);
+    font-family: 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
     overflow: hidden;
   }
   #stage {
@@ -34,47 +34,47 @@
   #hud {
     position: fixed; top: 0; left: 0; right: 0;
     padding: 14px 18px;
-    background: linear-gradient(to bottom, rgba(0,0,0,.72), rgba(0,0,0,0));
+    background: rgba(243,243,243,0.92);
     pointer-events: none;
     display: flex; align-items: center; gap: 12px;
     z-index: 5;
   }
   #title {
     font-size: 15px; font-weight: 600;
-    text-shadow: 0 1px 3px rgba(0,0,0,.8);
     max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   #status {
-    font-size: 12px; padding: 3px 9px; border-radius: 999px;
-    background: rgba(255,255,255,.12); color: var(--fg);
-    backdrop-filter: blur(4px);
+    font-size: 12px; padding: 3px 9px; border-radius: 4px;
+    background: #FFFFFF; color: var(--fg);
+    border: 1px solid rgba(0,0,0,0.12);
   }
-  #status.ok { background: rgba(74,222,128,.22); color: var(--ok); }
-  #status.err { background: rgba(248,113,113,.22); color: var(--err); }
+  #status.ok { background: rgba(0,120,212,.10); color: var(--ok); }
+  #status.err { background: rgba(196,43,28,.10); color: var(--err); }
   #overlay {
     position: fixed; inset: 0;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 14px; z-index: 4; text-align: center; padding: 24px;
-    background: radial-gradient(circle at 50% 40%, #1a1f2b 0%, #000 75%);
+    background: var(--bg);
   }
   #overlay.hidden { display: none; }
   .spinner {
     width: 46px; height: 46px; border-radius: 50%;
-    border: 4px solid rgba(255,255,255,.15);
+    border: 4px solid rgba(0,0,0,0.12);
     border-top-color: var(--accent);
     animation: spin 0.9s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  #ovTitle { font-size: 18px; font-weight: 600; }
-  #ovMsg { font-size: 13px; color: var(--muted); max-width: 520px; line-height: 1.6; word-break: break-all; }
+  #ovTitle { font-size: 20px; font-weight: 600; }
+  #ovMsg { font-size: 14px; color: var(--muted); max-width: 520px; line-height: 1.6; word-break: break-all; }
   #ovHint { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .btn {
     pointer-events: auto; cursor: pointer;
-    margin-top: 8px; padding: 9px 20px; border-radius: 10px;
-    border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08);
-    color: var(--fg); font-size: 13px;
+    margin-top: 8px; height: 32px; padding: 0 20px; border-radius: 4px;
+    border: 1px solid rgba(0,0,0,0.12); background: #FFFFFF;
+    color: var(--fg); font-size: 14px;
   }
-  .btn:hover { background: rgba(255,255,255,.16); }
+  .btn:hover { background: #F9F9F9; }
+  .btn:active { background: rgba(0,0,0,0.10); }
 </style>
 </head>
 <body>

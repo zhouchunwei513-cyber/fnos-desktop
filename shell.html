@@ -7,16 +7,16 @@
 <style>
   :root {
     --tb-height: 34px;
-    --tb-bg: linear-gradient(180deg, rgba(24,28,38,0.88) 0%, rgba(14,17,24,0.82) 100%);
-    --tb-fg: #e7ecf3;
-    --tb-accent: #3377ff;
-    --tb-btn-hover: rgba(255,255,255,0.10);
-    --tb-btn-active: rgba(255,255,255,0.16);
-    --tb-close-hover: #e81123;
+    --tb-bg: #F3F3F3;
+    --tb-fg: rgba(0,0,0,0.8956);
+    --tb-accent: #0078D4;
+    --tb-btn-hover: rgba(0,0,0,0.06);
+    --tb-btn-active: rgba(0,0,0,0.10);
+    --tb-close-hover: #C42B1C;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; width: 100%; overflow: hidden; background: transparent; }
-  body { font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif; display: flex; flex-direction: column; }
+  body { font-family: 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif; display: flex; flex-direction: column; }
 
   /* 自定义标题栏 */
   #titlebar {
@@ -29,14 +29,12 @@
     flex: 0 0 var(--tb-height);
     align-items: stretch;
     background: var(--tb-bg);
-    backdrop-filter: blur(18px) saturate(1.4);
-    -webkit-backdrop-filter: blur(18px) saturate(1.4);
     color: var(--tb-fg);
     user-select: none;
     -webkit-user-select: none;
     position: relative;
     z-index: 10;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 0;
   }
   #drag-region {
     flex: 1 1 auto;
@@ -75,7 +73,7 @@
   }
   .win-btn:hover { background: var(--tb-btn-hover); }
   .win-btn:active { background: var(--tb-btn-active); }
-  .win-btn.close:hover { background: var(--tb-close-hover); color: #fff; }
+  .win-btn.close:hover { background: var(--tb-close-hover); color: #FFFFFF; }
   .win-btn svg { width: 11px; height: 11px; }
 
   /* 内容区：承载 webview */
@@ -85,12 +83,12 @@
   /* 加载遮罩 */
   #loader {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: var(--tb-bg); backdrop-filter: blur(6px); z-index: 5;
-    color: #9aa6b6; font-size: 13px; letter-spacing: .5px;
+    background: var(--tb-bg); z-index: 5;
+    color: rgba(0,0,0,0.6062); font-size: 14px; letter-spacing: .5px;
   }
   #loader.hidden { display: none; }
   .spinner {
-    width: 22px; height: 22px; border: 2px solid rgba(255,255,255,.18);
+    width: 22px; height: 22px; border: 2px solid rgba(0,0,0,0.12);
     border-top-color: var(--tb-accent); border-radius: 50%;
     animation: spin .8s linear infinite; margin-right: 10px;
   }

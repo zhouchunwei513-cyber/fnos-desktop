@@ -12325,7 +12325,11 @@ function createMainWindow(partition, loadTarget) {
     roundedCorners: __ROUNDED_CORNERS, // v2.15.79: Win11 DWM still draws a #444444 border layer on frameless transparent windows (1px logical, ~4px on high DPI, plus an 8px system radius). Pixel sampling of the user screenshot shows a 4px rgb(68,68,68) band spanning the full window width at the very top, with ~5px curved ends, sitting between two black lines; it reappears on the top/left/right edges whenever the window is resized. Turning roundedCorners off removes the DWM decoration layer, so the band goes away; the visible 20px corners are still drawn by the page clip-path, exactly like the settings window already does.
     // v5.1.10（用户截图工单）：mac 不透明窗底色必须给实色，旧值 #00030610 仅 6% 不透明，
     // 会让标题栏白色预留区 + 圆角外四角露出白色窗口底（用户截图里"隐藏任务栏上方那块白"）。
-    backgroundColor: process.platform === 'darwin' ? '#14121b' : '#00030610',
+    // v5.4.0（用户工单：标题栏圆角外残留一个透明方块）——Windows 主窗旧值 #00030610 是 6% 黑，
+    // 窗口本身是矩形，标题栏却画了 10px 圆角，圆角外那一小块矩形透出 6% 黑，叠在浅色桌面上
+    // 形成可见的"透明方块"。改为全透明 #00000000（与设置窗一致），圆角外直接透出桌面，
+    // 方块消失，圆角形状干净。
+    backgroundColor: process.platform === 'darwin' ? '#14121b' : '#00000000',
     show: false,
     paintWhenInitiallyHidden: true,
     // v1.48.0：无边框窗口 + 注入自定义标题栏（与参考客户端 fntv 一致）。

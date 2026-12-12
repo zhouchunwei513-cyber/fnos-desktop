@@ -4,15 +4,27 @@
 <meta charset="utf-8" />
 <title>FNOS Menu</title>
 <style>
-  /* v3.0.64：自绘应用菜单（替代 Windows 原生菜单），两套皮：glass（跟随设置页玻璃）/ dark（深色） */
+  /* 浅色 WinUI 自绘应用菜单（WINUI-GLOBAL-SPEC.md）：白色不透明面板 + 1px 描边 + 8px 圆角。
+     dark / glass 两套皮统一为同一套浅色样式；窗口四周透明只作阴影余量（js 的 PAD）。 */
+  :root {
+    --wui-bg: #F3F3F3;
+    --wui-surface: #FFFFFF;
+    --wui-stroke: rgba(0, 0, 0, 0.12);
+    --wui-stroke-soft: rgba(0, 0, 0, 0.06);
+    --wui-text: rgba(0, 0, 0, 0.8956);
+    --wui-text-2: rgba(0, 0, 0, 0.6062);
+    --wui-text-3: rgba(0, 0, 0, 0.4458);
+    --wui-accent: #0078D4;
+  }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
+    /* 仅窗口余量透明以显示淡投影；面板本身完全不透明，桌面图标不会透出 */
     background: transparent;
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
-    font-family: "PingFang SC", "Microsoft YaHei", "HarmonyOS Sans SC", "Source Han Sans SC", system-ui, sans-serif;
-    color: #e9efff;
+    font-family: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+    color: var(--wui-text);
   }
   #root { position: relative; width: 100%; height: 100%; }
 
@@ -26,18 +38,17 @@
     min-width: 92px;
     padding: 6px;
     box-sizing: border-box;
-    border-radius: 16px;
-    background: rgba(17, 21, 32, .98);
-    border: 1px solid rgba(255, 255, 255, .08);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .35);
+    border-radius: 8px;
+    background: var(--wui-surface);
+    border: 1px solid var(--wui-stroke);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10);
     overflow: hidden;
   }
   body.glass .panel {
-    /* v4.0.1：菜单是瞬时浮层，--fnos-ui-a 由 menu-popup.js 写入且下限 0.9，
-       不再跟随「透明界面」滑块一路降到 0.38（那会让桌面图标透过面板）。 */
-    background: rgba(5, 6, 10, var(--fnos-ui-a, .92));
-    border-color: rgba(255, 255, 255, .12);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, .52), 0 2px 10px rgba(0, 0, 0, .38);
+    /* 瞬时浮层不跟随「透明界面」滑块：不再使用 --fnos-ui-a，恒为不透明白底 */
+    background: var(--wui-surface);
+    border-color: var(--wui-stroke);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10);
   }
 
   .item {
@@ -47,14 +58,15 @@
     height: 30px;
     padding: 0 10px;
     min-height: 30px;
-    border-radius: 9px;
+    border-radius: 4px;
     white-space: nowrap;
     font-size: 13px;
     line-height: 1;
+    color: var(--wui-text);
   }
   .item .mark {
     flex: 0 0 12px;
-    color: #8fb3ff;
+    color: var(--wui-accent);
     font-size: 12px;
     text-align: center;
   }
@@ -67,28 +79,68 @@
   .item .acc {
     flex: 0 0 auto;
     margin-left: 22px;
-    color: rgba(233, 239, 255, .45);
+    color: var(--wui-text-3);
     font-size: 12px;
     letter-spacing: .2px;
   }
   .item .arrow {
     flex: 0 0 auto;
     margin-left: 10px;
-    color: rgba(233, 239, 255, .5);
+    color: var(--wui-text-2);
     font-size: 15px;
     line-height: 1;
   }
-  .item.disabled { color: rgba(233, 239, 255, .3); }
-  .item.disabled .acc, .item.disabled .arrow { color: rgba(233, 239, 255, .2); }
-  .item:not(.disabled):hover { background: rgba(255, 255, 255, .10); }
-  body.glass .item:not(.disabled):hover { background: rgba(255, 255, 255, .16); }
+  .item.disabled { color: var(--wui-text-3); }
+  .item.disabled .acc, .item.disabled .arrow { color: var(--wui-text-3); }
+  .item:not(.disabled):hover,
+  body.glass .item:not(.disabled):hover { background: rgba(0, 0, 0, 0.06); }
+  .item:not(.disabled):active,
+  body.glass .item:not(.disabled):active { background: rgba(0, 0, 0, 0.10); }
 
   .sep {
     height: 1px;
     margin: 6px 8px;
-    background: rgba(255, 255, 255, .08);
+    background: var(--wui-stroke-soft);
   }
-  body.glass .sep { background: rgba(255, 255, 255, .12); }
+  body.glass .sep { background: var(--wui-stroke-soft); }
+
+  /* ===== 入场/退场动效（Win 资源管理器风格：淡入 + 轻微下弹）=====
+     只用 opacity / transform，不产生 layout 变化：offsetWidth/offsetLeft 与
+     getBoundingClientRect 的宽高都不受 translateY 影响，menu-popup.js 的
+     尺寸测量、窗口扩尺寸逻辑完全不受影响。
+     默认态 = 可见（opacity:1 / 无位移），动画状态由 .wui-prep / .wui-leave 临时叠加，
+     即使动画链路异常，移除类后菜单仍是可见的。 */
+  .panel {
+    transition: opacity 130ms ease-out, transform 130ms ease-out;
+  }
+  .panel:not([data-level="0"]) {
+    /* 子菜单位移和时长都收小 */
+    --wui-enter-y: -4px;
+    transition-duration: 110ms;
+  }
+  .panel.wui-prep {
+    opacity: 0;
+    transform: translateY(var(--wui-enter-y, -6px));
+    transition: none;
+  }
+  .panel.wui-leave {
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 100ms ease-in, transform 100ms ease-in;
+    pointer-events: none;   /* 退场中的面板不吃鼠标 */
+  }
+  @media (prefers-reduced-motion: reduce) {
+    /* !important 是为了压过上面 [data-level] 的 transition-duration（子菜单 110ms） */
+    .panel,
+    .panel:not([data-level="0"]),
+    .panel.wui-leave {
+      transition: none !important;
+    }
+    .panel.wui-prep {
+      opacity: 1;
+      transform: none;
+    }
+  }
 </style>
 </head>
 <body class="dark">

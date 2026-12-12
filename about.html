@@ -9,9 +9,9 @@
   body {
     min-height: 100vh;
     box-sizing: border-box;
-    font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
-    color: #e9efff;
-    background: #05060a;
+    font-family: 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
+    color: rgba(0,0,0,0.8956);
+    background: #F3F3F3;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -20,45 +20,42 @@
   }
   .bg {
     position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background:
-      radial-gradient(620px 330px at 16% 0%, rgba(90,130,255,.15), transparent 62%),
-      radial-gradient(540px 310px at 90% 10%, rgba(120,240,255,.10), transparent 66%),
-      linear-gradient(180deg, #070a13 0%, #04060c 100%);
+    background: #F3F3F3;
   }
   .wrap { text-align: center; padding: 6px 32px 0; }
   .logo {
     width: 82px; height: 82px; display: block; margin: 0 auto 13px;
-    border-radius: 20px;
-    box-shadow: 0 12px 32px -12px rgba(80,140,255,.55), inset 0 1px 0 rgba(255,255,255,.18);
+    border-radius: 8px;
   }
-  .name { font-size: 19px; font-weight: 700; letter-spacing: 3px; }
-  .ver { margin-top: 9px; font-size: 13px; color: #8ea2c8; letter-spacing: 1px; }
-  .ver b { color: #cfe0ff; font-weight: 600; letter-spacing: 1px; }
-  .sub { margin-top: 5px; font-size: 12px; color: #64748b; }
+  .name { font-size: 20px; font-weight: 600; letter-spacing: 3px; }
+  .ver { margin-top: 9px; font-size: 14px; color: rgba(0,0,0,0.6062); letter-spacing: 1px; }
+  .ver b { color: rgba(0,0,0,0.8956); font-weight: 600; letter-spacing: 1px; }
+  .sub { margin-top: 5px; font-size: 12px; color: rgba(0,0,0,0.4458); }
   .btns { margin-top: 22px; display: flex; gap: 10px; justify-content: center; }
   .btn {
-    min-width: 108px; height: 34px; padding: 0 16px;
-    font-size: 13px; font-family: inherit; color: #cbd8f2; cursor: pointer;
-    background: rgba(255,255,255,.06);
-    border: 1px solid rgba(255,255,255,.14);
-    border-radius: 9px;
+    min-width: 108px; height: 32px; padding: 0 16px;
+    font-size: 14px; font-family: inherit; color: rgba(0,0,0,0.8956); cursor: pointer;
+    background: #FFFFFF;
+    border: 1px solid rgba(0,0,0,0.12);
+    border-radius: 4px;
     transition: background .16s, border-color .16s, color .16s;
   }
-  .btn:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.24); color: #fff; }
-  .btn:active { transform: translateY(1px); }
+  .btn:hover { background: #F9F9F9; border-color: rgba(0,0,0,0.12); color: rgba(0,0,0,0.8956); }
+  .btn:active { background: rgba(0,0,0,0.10); transform: translateY(1px); }
   .btn.primary {
-    color: #04101f; font-weight: 700;
-    background: linear-gradient(135deg, #8fd8ff, #7c9dff);
-    border-color: transparent;
+    color: #FFFFFF; font-weight: 600;
+    background: #0078D4;
+    border-color: #0078D4;
   }
-  .btn.primary:hover { filter: brightness(1.08); color: #04101f; }
+  .btn.primary:hover { background: #006CBE; border-color: #006CBE; color: #FFFFFF; }
+  .btn.primary:active { background: #005A9E; border-color: #005A9E; }
   .btn[disabled] { opacity: .55; cursor: default; transform: none; }
-  .hint { margin-top: 16px; min-height: 18px; font-size: 12px; color: #64748b; }
-  .link { margin-top: 10px; font-size: 11px; color: #46536b; letter-spacing: .3px; }
+  .hint { margin-top: 16px; min-height: 18px; font-size: 12px; color: rgba(0,0,0,0.4458); }
+  .link { margin-top: 10px; font-size: 12px; color: rgba(0,0,0,0.4458); letter-spacing: .3px; }
 </style>
 <style>
-/* v3.0.62：可选「透明界面」——去掉页面自带黑底与渐变层，只留淡蒙层保证可读 */
-html.fnos-ui-transparent body { background: rgba(5,6,10,var(--fnos-ui-a,.38)) !important; }
+/* 透明界面：浅色半透明蒙层，保持深色文字可读（不再使用黑色蒙层与渐变） */
+html.fnos-ui-transparent body { background: rgba(243,243,243,var(--fnos-ui-a,.92)) !important; }
 html.fnos-ui-transparent .bg { display: none !important; }
 </style>
 </head>

@@ -17,6 +17,80 @@
   var PAD = 18;   /* 阴影/描边余量：两平台一致 18px（窗口透明，这圈像素透出桌面） */
   var GAP = 6;    /* 子菜单与父面板的间隙 */
 
+  /* ---------- 动效开关（Win 资源管理器风格：淡入 + 轻微下弹） ----------
+   * 全部动画只用 opacity / transform：不改变 layout，panelRect() 的宽高来自
+   * getBoundingClientRect，visibleSize()/needWidth() 用 offsetWidth/offsetLeft，
+   * 都不受 translateY 影响，所以尺寸测量与扩窗逻辑完全不受影响。
+   * 默认态就是「可见」，动画态由 .wui-prep / .wui-leave 临时叠加后再移除。 */
+  var __reduceMotion = false;
+  try {
+    var __rmq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    __reduceMotion = !!(__rmq && __rmq.matches);
+    if (__rmq && __rmq.addEventListener) {
+      __rmq.addEventListener('change', function (e) { __reduceMotion = !!e.matches; });
+    }
+  } catch (_) {}
+
+  var LEAVE_MS = 120;   /* 子菜单退场 CSS 时长 100ms + 余量 */
+
+  function armEnter(el) {
+    if (!el) return;
+    if (__reduceMotion) { el.classList.remove('wui-prep', 'wui-leave'); return; }
+    el.classList.remove('wui-leave');
+    el.classList.add('wui-prep');
+    try { void el.offsetWidth; } catch (_) {}   /* 起始态先结算，避免和移除类同帧合并 */
+    clearTimeout(el.__enterTimer);
+    /* 兜底：动画链路异常时绝不留一个隐形菜单 */
+    el.__enterTimer = setTimeout(function () {
+      el.__enterTimer = null;
+      if (document.visibilityState === 'hidden') return;
+      el.classList.remove('wui-prep');
+    }, 600);
+  }
+
+  function playEnter(el) {
+    if (!el) return;
+    var go = function () {
+      clearTimeout(el.__enterTimer);
+      el.__enterTimer = null;
+      el.classList.remove('wui-prep');
+    };
+    if (__reduceMotion) { go(); return; }
+    /* 双 rAF：先让起始态真正上屏，再移除类触发过渡（同帧移除会被合并成无动画） */
+    try {
+      requestAnimationFrame(function () { requestAnimationFrame(go); });
+    } catch (_) { go(); }
+  }
+
+  function showPanelNow(el) {
+    if (!el) return;
+    clearTimeout(el.__hideTimer);
+    el.__hideTimer = null;
+    el.classList.remove('wui-leave');
+  }
+
+  function hidePanel(el) {
+    if (!el) return;
+    clearTimeout(el.__enterTimer);
+    el.__enterTimer = null;
+    if (__reduceMotion || __isMac) {
+      /* mac 的贴合窗会立刻缩小，延迟隐藏只会让淡出中的面板被窗口裁掉，保持立即隐藏 */
+      clearTimeout(el.__hideTimer);
+      el.__hideTimer = null;
+      el.classList.remove('wui-prep', 'wui-leave');
+      el.style.display = 'none';
+      return;
+    }
+    el.classList.remove('wui-prep');
+    el.classList.add('wui-leave');
+    clearTimeout(el.__hideTimer);
+    el.__hideTimer = setTimeout(function () {
+      el.__hideTimer = null;
+      el.style.display = 'none';
+      el.classList.remove('wui-leave');
+    }, LEAVE_MS);
+  }
+
   var root = document.getElementById('root');
   var panels = [];      /* 所有面板（含各级子菜单） */
   var basePanel = null;
@@ -109,7 +183,7 @@
     /* 关掉层级 > level 的所有面板 */
     for (var i = openChain.length - 1; i >= 0; i--) {
       if (openChain[i].panel.dataset.level - 0 > level) {
-        openChain[i].panel.style.display = 'none';
+        hidePanel(openChain[i].panel);   /* 退场淡出后才 display:none（mac / 减少动效时仍立即隐藏） */
         openChain.splice(i, 1);
         changed = true;
       }
@@ -123,8 +197,13 @@
     var child = row.__child;
     if (!child) return;
     closeFrom(level, true);
+    /* closeFrom 可能刚给同一个面板排了延迟隐藏（重新悬停同一个父项），这里撤销 */
+    showPanelNow(child);
+    clearTimeout(child.__hideTimer);
+    child.__hideTimer = null;
     child.style.display = 'block';
     child.style.visibility = 'hidden';   /* 先量尺寸，等窗口扩好再显形，避免被旧视口裁一帧 */
+    armEnter(child);                     /* 起始态透明+上移 4px；只改 opacity/transform，不动 layout */
     if (openChain.length === 0 || openChain[openChain.length - 1].panel !== child) {
       openChain.push({ item: row, panel: child });
     }
@@ -152,10 +231,11 @@
     positionChild(row, child, winW, winH);
     if (__isMac) {
       /* 等窗口尺寸在合成器生效后再显示，避免子菜单被旧视口裁掉一帧 */
-      try { requestAnimationFrame(function () { child.style.visibility = 'visible'; }); }
-      catch (_) { child.style.visibility = 'visible'; }
+      try { requestAnimationFrame(function () { child.style.visibility = 'visible'; playEnter(child); }); }
+      catch (_) { child.style.visibility = 'visible'; playEnter(child); }
     } else {
       child.style.visibility = 'visible';
+      playEnter(child);
     }
   }
 
@@ -342,8 +422,13 @@
     openChain = [];
     for (var i = 0; i < allPanels.length; i++) {
       if ((allPanels[i].dataset.level - 0) > 0) {
-        allPanels[i].style.display = 'none';
-        allPanels[i].style.visibility = 'hidden';
+        var p = allPanels[i];
+        /* 这里立即隐藏：紧跟着就要给主面板重新做入场动画，不能留退场残影 */
+        clearTimeout(p.__hideTimer); p.__hideTimer = null;
+        clearTimeout(p.__enterTimer); p.__enterTimer = null;
+        p.classList.remove('wui-prep', 'wui-leave');
+        p.style.display = 'none';
+        p.style.visibility = 'hidden';
       }
     }
     if (basePanel) basePanel.style.visibility = 'visible';
@@ -387,6 +472,10 @@
     if (key && key === __lastKey && basePanel) {
       resetOpenChain();
       measureAndReportStable();
+      /* 复用路径：DOM 不重建，主面板还是上次的满不透明态，这里重放入场动画。
+         放在 measureAndReportStable() 之后——入场态只改 opacity/transform，不影响已量好的尺寸。 */
+      armEnter(basePanel);
+      playEnter(basePanel);
       return;
     }
     __lastKey = key;
@@ -414,6 +503,10 @@
     basePanel.style.visibility = 'visible';
     diagMeasure('build');
     measureAndReportStable();
+    /* 入场动画：测量完成后再注入起始态（opacity:0 + translateY(-6px)）。
+       只影响绘制，不影响任何 offsetWidth / getBoundingClientRect 读数。 */
+    armEnter(basePanel);
+    playEnter(basePanel);
   }
 
   /* 点击空白关闭 */
@@ -430,6 +523,25 @@
   /* 右键/滚轮不下传 */
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   document.addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false });
+
+  /* 菜单窗是 hide→show 复用的：隐藏期间先把主面板送回透明起始态，
+     再次 show 时就不会先闪一帧上次的满不透明菜单，等数据到达再淡入。
+     显示后 700ms 仍没收到数据就强制恢复可见，保证不会出现「隐形菜单」。 */
+  document.addEventListener('visibilitychange', function () {
+    if (!basePanel) return;
+    if (document.visibilityState === 'hidden') {
+      clearTimeout(basePanel.__showTimer);
+      basePanel.__showTimer = null;
+      armEnter(basePanel);
+      return;
+    }
+    clearTimeout(basePanel.__showTimer);
+    basePanel.__showTimer = setTimeout(function () {
+      basePanel.__showTimer = null;
+      if (document.visibilityState === 'hidden') return;
+      basePanel.classList.remove('wui-prep');
+    }, 700);
+  });
 
   window.fnMenu.onData(build);
   /* v4.0.1：主进程判定上报尺寸可疑（窗口被压扁）时回推这里重测一次 */

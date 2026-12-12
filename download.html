@@ -11,7 +11,7 @@
     html, body {
       width: 100%; height: 100%;
       background: transparent;
-      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      font-family: 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
       -webkit-font-smoothing: antialiased;
       overflow: hidden;
       user-select: none;
@@ -20,56 +20,50 @@
     .card {
       width: 100%;
       padding: 20px 22px 18px;
-      border-radius: 18px;
-      background: linear-gradient(155deg, rgba(20,24,38,.86), rgba(10,12,20,.78));
-      border: 1px solid rgba(255,255,255,.14);
-      box-shadow: 0 20px 50px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.15);
-      backdrop-filter: blur(28px) saturate(160%);
-      -webkit-backdrop-filter: blur(28px) saturate(160%);
-      color: #e9efff;
+      border-radius: 8px;
+      background: #FFFFFF;
+      border: 1px solid rgba(0,0,0,0.12);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.10);
+      color: rgba(0,0,0,0.8956);
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
     .row { display: flex; align-items: center; gap: 12px; }
     .icon {
-      width: 40px; height: 40px; border-radius: 11px;
-      background: linear-gradient(135deg, #7cecff, #7c83ff, #ff6bcb);
+      width: 40px; height: 40px; border-radius: 8px;
+      background: #0078D4;
       display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 8px 20px -6px rgba(124,131,255,.6);
       flex: 0 0 auto;
     }
-    .icon svg { width: 20px; height: 20px; color: #0b0e18; }
+    .icon svg { width: 20px; height: 20px; color: #FFFFFF; }
     .meta { flex: 1; min-width: 0; }
     .title {
-      font-size: 14px; font-weight: 700; letter-spacing: .3px;
+      font-size: 14px; font-weight: 600; letter-spacing: .3px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       line-height: 1.35;
     }
     .sub {
-      font-size: 11px; color: rgba(233,239,255,.58);
+      font-size: 12px; color: rgba(0,0,0,0.6062);
       margin-top: 3px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       line-height: 1.35;
     }
     .bar {
-      height: 8px; border-radius: 999px;
-      background: rgba(255,255,255,.08); overflow: hidden;
-      border: 1px solid rgba(255,255,255,.06);
+      height: 8px; border-radius: 4px;
+      background: rgba(0,0,0,0.06); overflow: hidden;
+      border: 1px solid rgba(0,0,0,0.12);
     }
     .fill {
       height: 100%; width: 0%;
-      background: linear-gradient(90deg, #7cecff, #7c83ff, #ff6bcb);
-      background-size: 200% 100%;
-      border-radius: 999px;
+      background: #0078D4;
+      border-radius: 4px;
       transition: width .25s ease;
-      animation: shift 2.5s linear infinite;
     }
-    @keyframes shift { from { background-position: 0 0; } to { background-position: 200% 0; } }
     .foot {
       display: flex; align-items: center; justify-content: space-between;
       gap: 10px;
-      font-size: 11.5px; color: rgba(233,239,255,.68);
+      font-size: 12px; color: rgba(0,0,0,0.6062);
       line-height: 1.4;
       flex-wrap: nowrap;
     }
@@ -77,19 +71,20 @@
       flex: 1; min-width: 0;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .pct { font-weight: 800; color: #aef0ff; letter-spacing: .5px; }
+    .pct { font-weight: 600; color: #0078D4; letter-spacing: .5px; }
     .actions { display: flex; gap: 6px; flex: 0 0 auto; }
     .btn {
-      background: rgba(255,255,255,.08);
-      border: 1px solid rgba(255,255,255,.18);
-      color: #e9efff;
-      padding: 5px 11px; border-radius: 8px;
-      font-size: 11px; font-weight: 700; cursor: pointer;
+      background: #FFFFFF;
+      border: 1px solid rgba(0,0,0,0.12);
+      color: rgba(0,0,0,0.8956);
+      padding: 5px 11px; border-radius: 4px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
       transition: background .15s, border-color .15s;
       white-space: nowrap;
     }
-    .btn:hover { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.3); }
-    .done .title { color: #7cf0b0; }
+    .btn:hover { background: #F9F9F9; border-color: rgba(0,0,0,0.12); }
+    .btn:active { background: rgba(0,0,0,0.10); }
+    .done .title { color: #0078D4; }
     .done .bar { display: none; }
   </style>
 </head>

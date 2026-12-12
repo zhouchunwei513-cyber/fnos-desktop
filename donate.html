@@ -15,18 +15,15 @@
      上方就会留出一条黑色底板。 */
   body {
     min-height: 100vh;
-    font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
-    color: #e9efff;
-    background: #05070d;
+    font-family: 'Segoe UI Variable','Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
+    color: rgba(0,0,0,0.8956);
+    background: #F3F3F3;
     overflow: hidden;
     user-select: none;
   }
   .bg {
     position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background:
-      radial-gradient(620px 320px at 10% -6%, rgba(90,130,255,.16), transparent 62%),
-      radial-gradient(520px 300px at 96% 4%, rgba(120,240,255,.09), transparent 66%),
-      linear-gradient(180deg, #080b14 0%, #05070d 100%);
+    background: #F3F3F3;
   }
   .page {
     height: 100%;
@@ -42,89 +39,89 @@
   .qr {
     width: 180px;
     padding: 9px 9px 7px;
-    border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 14px 34px -18px rgba(80,140,255,.5);
+    border-radius: 8px;
+    background: #FFFFFF;
+    border: 1px solid rgba(0,0,0,0.12);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.10);
   }
-  .qr img { display: block; width: 100%; height: auto; border-radius: 6px; }
+  .qr img { display: block; width: 100%; height: auto; border-radius: 4px; }
   .qr .cap {
     margin-top: 6px; text-align: center;
-    font-size: 11px; color: #64748b; letter-spacing: .4px; line-height: 1.5;
+    font-size: 12px; color: rgba(0,0,0,0.4458); letter-spacing: .4px; line-height: 1.5;
   }
   .hero-txt { min-width: 0; }
-  .h1 { font-size: 19.5px; font-weight: 700; letter-spacing: 1.2px; line-height: 1.35; }
+  .h1 { font-size: 20px; font-weight: 600; letter-spacing: 1.2px; line-height: 1.35; }
   .lead {
     margin: 10px auto 0; max-width: 520px;
-    font-size: 13px; line-height: 1.85; color: #9fb0cd;
+    font-size: 14px; line-height: 1.85; color: rgba(0,0,0,0.6062);
   }
-  .lead b { color: #dbe6ff; font-weight: 600; }
+  .lead b { color: rgba(0,0,0,0.8956); font-weight: 600; }
   .badge {
-    display: inline-block; margin-top: 14px; padding: 4px 11px;
-    border-radius: 999px; font-size: 11.5px; letter-spacing: .6px;
-    color: #9fe6c0; background: rgba(56,220,150,.10);
-    border: 1px solid rgba(56,220,150,.30);
+    display: inline-block; margin-top: 14px; padding: 4px 12px;
+    border-radius: 4px; font-size: 12px; letter-spacing: .6px;
+    color: #0078D4; background: rgba(0,120,212,.10);
+    border: 1px solid rgba(0,120,212,.25);
   }
 
   /* ---------- 说明列表 ---------- */
   .sec-title {
     margin: 26px 0 10px;
-    font-size: 12.5px; color: #7f92b3; letter-spacing: 2px;
+    font-size: 14px; color: rgba(0,0,0,0.6062); letter-spacing: 2px;
     display: flex; align-items: center; gap: 10px;
   }
-  .sec-title::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.08); }
+  .sec-title::after { content: ""; flex: 1; height: 1px; background: rgba(0,0,0,0.06); }
 
   .list { display: grid; gap: 9px; }
   .item {
     display: grid; grid-template-columns: 74px minmax(0, 1fr);
     gap: 12px; align-items: baseline;
-    padding: 10px 13px;
-    border-radius: 11px;
-    background: rgba(255,255,255,.032);
-    border: 1px solid rgba(255,255,255,.06);
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: #FFFFFF;
+    border: 1px solid rgba(0,0,0,0.12);
   }
   .item .k {
-    font-size: 12px; color: #8ea2c8; letter-spacing: .5px; white-space: nowrap;
+    font-size: 12px; color: rgba(0,0,0,0.6062); letter-spacing: .5px; white-space: nowrap;
   }
-  .item .v { font-size: 12.5px; line-height: 1.75; color: #a9b8d4; }
-  .item .v b { color: #dbe6ff; font-weight: 600; }
-  .item.hi { background: rgba(56,220,150,.06); border-color: rgba(56,220,150,.18); }
-  .item.hi .v, .item.hi .k { color: #9fe6c0; }
+  .item .v { font-size: 14px; line-height: 1.75; color: rgba(0,0,0,0.6062); }
+  .item .v b { color: rgba(0,0,0,0.8956); font-weight: 600; }
+  .item.hi { background: rgba(0,120,212,.10); border-color: rgba(0,120,212,.25); }
+  .item.hi .v, .item.hi .k { color: #0078D4; }
 
   /* ---------- 提示条 ---------- */
   .note {
     margin-top: 18px;
     padding: 12px 14px;
-    border-radius: 11px;
-    font-size: 12px; line-height: 1.8; color: #8fa2c2;
-    background: rgba(255,190,80,.05);
-    border: 1px solid rgba(255,190,80,.16);
+    border-radius: 8px;
+    font-size: 12px; line-height: 1.8; color: rgba(0,0,0,0.6062);
+    background: #F9F9F9;
+    border: 1px solid rgba(0,0,0,0.12);
   }
-  .note b { color: #ffd48a; }
+  .note b { color: rgba(0,0,0,0.8956); font-weight: 600; }
 
   /* ---------- 底部 ---------- */
   .foot {
     margin-top: 18px;
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
   }
-  .sign { font-size: 11.5px; color: #4b576b; letter-spacing: .4px; }
+  .sign { font-size: 12px; color: rgba(0,0,0,0.4458); letter-spacing: .4px; }
   .btn {
     flex: 0 0 auto;
-    min-width: 92px; height: 34px; padding: 0 18px;
-    font-size: 13px; font-family: inherit; color: #cbd8f2; cursor: pointer;
-    background: rgba(255,255,255,.06);
-    border: 1px solid rgba(255,255,255,.14);
-    border-radius: 9px;
+    min-width: 92px; height: 32px; padding: 0 18px;
+    font-size: 14px; font-family: inherit; color: rgba(0,0,0,0.8956); cursor: pointer;
+    background: #FFFFFF;
+    border: 1px solid rgba(0,0,0,0.12);
+    border-radius: 4px;
     transition: background .16s, border-color .16s, color .16s;
   }
-  .btn:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.24); color: #fff; }
-  .btn:active { transform: translateY(1px); }
+  .btn:hover { background: #F9F9F9; border-color: rgba(0,0,0,0.12); color: rgba(0,0,0,0.8956); }
+  .btn:active { background: rgba(0,0,0,0.10); transform: translateY(1px); }
 </style>
 <style>
-/* v5.3.2：跟随偏好设置里的「透明界面」——开启时去掉本页自带的实色底与渐变层，
-   只留淡蒙层保证可读，窗口才能真正透出桌面（与 help.html / about.html 同一套规则）。 */
-html.fnos-ui-transparent body { background: rgba(5,6,10,var(--fnos-ui-a,.38)) !important; }
+/* 透明界面：浅色半透明蒙层，无渐变与彩色残留（与 help.html / about.html 同一套规则） */
+html.fnos-ui-transparent body { background: rgba(243,243,243,var(--fnos-ui-a,.92)) !important; }
 html.fnos-ui-transparent .bg { display: none !important; }
-html.fnos-ui-transparent .item { background: rgba(255,255,255,.05) !important; }
+html.fnos-ui-transparent .item { background: rgba(255,255,255,.75) !important; }
 </style>
 </head>
 <body>

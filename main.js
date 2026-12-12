@@ -2121,6 +2121,10 @@ function defaultSettings() {
     // v1.10.2：主题色（仅影响标题栏叠加色，不动页面内配色）
     // 可选：'#1e1b2e'（默认深紫黑）、'#0f172a'（深蓝）、'#101828'（纯黑）、'#1f2937'（石墨）、'#312e81'（靛蓝）、'#831843'（酒红）
     themeColor: '#1e1b2e',
+    // 主题三态（10=浅色 / 20=深色 / 30=跟随系统）。客户端设置页写入后 clientThemeLocked=true，
+    // 之后 NAS 页面经 theme:mode 上报的值不再覆盖它（客户端设置页成为唯一真值）。
+    osThemeMode: '30',
+    clientThemeLocked: false,
     // v3.0.24：标题栏默认样式（新安装即不透明，避免用户找不到标题栏）
     titleBarOpacity: 96,
   // v3.0.78（用户方案）：磨砂/纯色两套视觉参数各自独立、互不共用
@@ -7936,7 +7940,6 @@ const APP_UI_INJECT_CSS = [
   '#fnos-tb-min svg, #fnos-tb-max svg, #fnos-tb-close svg, #fnos-tb-menu svg {',
   '  display: block !important; pointer-events: none !important;',
   '}',
-  '#fnos-tb-close svg path { stroke: rgba(0,0,0,0.8956) !important; }',
   // v2.0.0：输入框液态玻璃
   'input, textarea, .el-input__inner, .ant-input {',
   '  background: #FFFFFF !important;',
@@ -7948,6 +7951,34 @@ const APP_UI_INJECT_CSS = [
   '  background: #FFFFFF !important;',
   '  border-color: #0078D4 !important;',
   '  box-shadow: none !important;',
+  '}',
+  // 深色 WinUI —— 跟随 prefers-color-scheme（主进程 themeSource 驱动）。
+  // 与浅色同选择器、同 !important 权重；关闭按钮字形也要翻白（浅色那条是深色字形）。
+  '@media (prefers-color-scheme: dark) {',
+  '  aside, .sidebar, .side-bar, .side-nav, .left-nav, .left-sidebar, .layout-sidebar,',
+  '  .el-aside, .aside-container, .menu-container, .drawer, .side-panel,',
+  '  [class*="sidebar"], [class*="side-bar"], [class*="side-nav"], [class*="left-nav"],',
+  '  [class*="left-sidebar"], [class*="aside"] {',
+  '    background: #272727 !important;',
+  '    border-right: 1px solid rgba(255,255,255,0.06) !important;',
+  '  }',
+  '  [role="dialog"], .modal, .dialog, .el-dialog, .ant-modal, .popup, .overlay-panel {',
+  '    background: #2D2D2D !important;',
+  '    border: 1px solid rgba(255,255,255,0.12) !important;',
+  '    box-shadow: 0 2px 8px rgba(0,0,0,0.36) !important;',
+  '  }',
+  '  .card, .panel, .el-card, .ant-card, [class*="card"], [class*="panel"] {',
+  '    background: #2D2D2D !important;',
+  '    border: 1px solid rgba(255,255,255,0.12) !important;',
+  '  }',
+  '  input, textarea, .el-input__inner, .ant-input {',
+  '    background: #1E1E1E !important;',
+  '    border: 1px solid rgba(255,255,255,0.12) !important;',
+  '  }',
+  '  input:focus, textarea:focus, .el-input__inner:focus, .ant-input:focus {',
+  '    background: #1E1E1E !important;',
+  '    border-color: #4CC2FF !important;',
+  '  }',
   '}',
 ].join('\n');
 
@@ -11640,8 +11671,14 @@ function __resolveTheme29() {
     const mode = __themeStoreMode();
     if (mode === '20') return true;   // 暗模式
     if (mode === '10') return false;  // 亮模式
-    // 30=跟随系统：读系统应用主题（Windows AppsUseLightTheme）
-    return !!require('electron').nativeTheme.shouldUseDarkColors;
+    // 30=跟随系统：必须读【系统应用主题】真值（Windows AppsUseLightTheme）。
+    // __syncThemeFromMain 会把 themeSource 显式锁定为 dark/light，而 shouldUseDarkColors 在显式
+    // 锁定后反映的是锁定值而非系统值 → 直接读会"卡死"在上次结果、系统切换时无法跟随。
+    // 临时切回 'system' 读一次真值；__syncThemeFromMain 随后按解析值锁回（nativeTheme 'updated' /
+    // 30s 轮询 / 设置写入都会重走本函数），于是 30 能真正跟随系统。
+    const nt = require('electron').nativeTheme;
+    try { nt.themeSource = 'system'; } catch (_) {}
+    return !!nt.shouldUseDarkColors;
   } catch (_) { return !!__FNOS_APP_DARK; }
 }
 function __syncThemeFromMain() {
@@ -11887,6 +11924,9 @@ try {
 try {
   require('electron').ipcMain.on('theme:mode', (e, m) => {
     try {
+      // 客户端设置页已接管主题（clientThemeLocked）→ NAS 页面上报不再覆盖，保持客户端选择。
+      // 未接管时（老用户只用过 NAS 网页主题设置）保持原有镜像行为，向后兼容。
+      try { if (loadSettings().clientThemeLocked) { e.returnValue = true; return; } } catch (_) {}
       const v = String(m || '');
       const norm = (v === '10' || v === '20' || v === '30') ? v : '';
       const prev = global.__FNOS_THEME_STORE_MODE29 || '';
@@ -11899,6 +11939,22 @@ try {
       }
       e.returnValue = true;
     } catch (_) { e.returnValue = false; }
+  });
+} catch (_) {}
+// 客户端设置页写入主题三态（10/20/30）并锁定为唯一真值（clientThemeLocked=true）。
+// 写入后立即 __syncThemeFromMain()：nativeTheme.themeSource 翻转 → 全应用 prefers-color-scheme
+// 跟随 → CSS 变量页（@media）与 titlebar-inject（matchMedia）自动换肤，无需重启。
+try {
+  require('electron').ipcMain.handle('settings:set-theme-mode', (e, m) => {
+    try {
+      const v = String((m && m.mode) || m || '');
+      const norm = (v === '10' || v === '20' || v === '30') ? v : '30';
+      global.__FNOS_THEME_STORE_MODE29 = norm;
+      try { saveSettings({ osThemeMode: norm, clientThemeLocked: true }); } catch (_) {}
+      try { __syncThemeFromMain(); } catch (_) {}
+      try { require('./logger.js').log('info', 'window', 'theme.set-mode', { params: { mode: norm, dark: __resolveTheme29() } }, __RUN_MODE); } catch (_) {}
+      return { ok: true, mode: norm, dark: !!__resolveTheme29() };
+    } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
   });
 } catch (_) {}
 try { __syncThemeFromMain(); } catch (_) {}
@@ -17021,6 +17077,7 @@ function __showUpdChecking() {
     + 'border-radius:50%;animation:sp .9s linear infinite;flex:0 0 auto}'
     + '@keyframes sp{to{transform:rotate(360deg)}}'
     + '.t{font-size:12.5px;font-weight:600;color:rgba(0,0,0,0.8956)}.d{margin-top:3px;font-size:10.5px;color:rgba(0,0,0,0.6062)}'
+    + '@media (prefers-color-scheme:dark){.c{background:#2D2D2D;border-color:rgba(255,255,255,0.12);box-shadow:0 2px 8px rgba(0,0,0,0.36);color:rgba(255,255,255,0.8956)}.s{border-color:rgba(255,255,255,0.12);border-top-color:#4CC2FF;border-right-color:#4CC2FF}.t{color:rgba(255,255,255,0.8956)}.d{color:rgba(255,255,255,0.6062)}}'
     + '</style></head><body><div class="c"><div class="s"></div><div>'
     + '<div class="t">正在检查更新…</div><div class="d">三条通道并行，最长约 11 秒</div>'
     + '</div></div></body></html>';

@@ -122,6 +122,30 @@
   ::-webkit-scrollbar{width:9px;height:9px}
   ::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.20);border-radius:6px}
   ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,0.30)}
+
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#202020; --panel:#2D2D2D; --panel2:#272727; --line:rgba(255,255,255,0.12);
+      --txt:rgba(255,255,255,0.8956); --muted:rgba(255,255,255,0.6062); --brand:#4CC2FF; --brand2:#47B1E8;
+      --ok:#4CC2FF; --warn:rgba(255,255,255,0.4458); --err:#FF99A4;
+    }
+    #search{background:#1E1E1E}
+    #search:focus{border-color:#4CC2FF}
+    #search::placeholder{color:rgba(255,255,255,0.4458)}
+    select{background:#1E1E1E}
+    #lineTabs .ltab.active{background:rgba(255,255,255,0.06)}
+    .ch.active{background:rgba(255,255,255,0.06)}
+    .spinner{border:3px solid rgba(255,255,255,0.12);border-top-color:var(--brand)}
+    button.ctl.on{background:#2D2D2D}
+    button.ctl.active{background:rgba(255,255,255,0.06)}
+    #sideToggle{background:#2D2D2D}
+    #epgPanel{background:#2D2D2D}
+    .epg-item.now{background:rgba(255,255,255,0.06)}
+    #statusBar{background:#272727}
+    ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.20)}
+    ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,0.30)}
+    #npEngine{background:rgba(255,255,255,0.06) !important;color:#4CC2FF !important}
+  }
 </style>
 </head>
 <body>

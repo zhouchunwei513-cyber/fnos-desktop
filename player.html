@@ -75,6 +75,26 @@
   }
   .btn:hover { background: #F9F9F9; }
   .btn:active { background: rgba(0,0,0,0.10); }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #202020;
+      --panel: #2D2D2D;
+      --fg: rgba(255,255,255,0.8956);
+      --muted: rgba(255,255,255,0.6062);
+      --accent: #4CC2FF;
+      --ok: #4CC2FF;
+      --err: #FF99A4;
+    }
+    #hud { background: #2D2D2D; }
+    #status { background: #272727; border-color: rgba(255,255,255,0.12); }
+    #status.ok { background: rgba(255,255,255,0.06); }
+    #status.err { background: rgba(255,255,255,0.06); }
+    .spinner { border: 4px solid rgba(255,255,255,0.12); border-top-color: var(--accent); }
+    .btn { background: #2D2D2D; border-color: rgba(255,255,255,0.12); }
+    .btn:hover { background: rgba(255,255,255,0.06); }
+    .btn:active { background: rgba(255,255,255,0.10); }
+  }
 </style>
 </head>
 <body>

@@ -52,6 +52,48 @@ module.exports = function injectTitleBar(ctx) {
     const isMac = (typeof process !== 'undefined' && process.platform === 'darwin') ||
       (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(String(navigator.platform || '') + String(navigator.userAgent || '')));
 
+    // ================= WinUI 深浅色主题变量（跟随 prefers-color-scheme） =================
+    // 主进程 nativeTheme.themeSource 决定 prefers-color-scheme（settings:set-theme-mode 写入后即时翻转）。
+    // 这里注入 CSS 变量 + 媒体查询，标题栏 / ☰ / —□✕ / 账号悬浮球的内联样式全部引用这些变量，
+    // 于是深浅色自动切换，无需 JS 重建、无需重挂事件。仅 WinUI 两个变体需要；default 旧皮不注入。
+    try {
+      if ((__WINUI_LIGHT || __WINUI_DARK_SHELL) && !document.getElementById('fnos-tb-theme')) {
+        const __th = document.createElement('style');
+        __th.id = 'fnos-tb-theme';
+        __th.textContent = [
+          ':root{',
+          '--fnos-tb-bg:#F3F3F3;--fnos-tb-fg:rgba(0,0,0,0.8956);',
+          '--fnos-tb-hover:rgba(0,0,0,0.06);--fnos-tb-pressed:rgba(0,0,0,0.10);',
+          '--fnos-tb-close-hover:#C42B1C;--fnos-tb-close-pressed:#A4262C;--fnos-tb-close-fg:#FFFFFF;',
+          '--fnos-tb-acct-bg:#FFFFFF;--fnos-tb-acct-bg-hover:#F6F6F6;--fnos-tb-acct-stroke:rgba(0,0,0,0.1608);',
+          '--fnos-tb-acct-fg:rgba(0,0,0,0.6196);--fnos-tb-acct-fg-hover:rgba(0,0,0,0.8956);',
+          '--fnos-tb-acct-dd-stroke:rgba(0,0,0,0.0578);--fnos-tb-acct-item-fg:rgba(0,0,0,0.8956);',
+          '--fnos-tb-acct-item-hover:rgba(0,0,0,0.0392);--fnos-tb-acct-active:#005A9E;',
+          '--fnos-tb-acct-dot:#0078D4;--fnos-tb-acct-dot-off:rgba(0,0,0,0.2169);',
+          '--fnos-tb-acct-header:rgba(0,0,0,0.4458);--fnos-tb-acct-remove:rgba(0,0,0,0.4458);',
+          '--fnos-tb-acct-add:rgba(0,0,0,0.6196);--fnos-tb-acct-add-border:#E0E0E0;',
+          '}',
+          '@media (prefers-color-scheme: dark){',
+          ':root{',
+          '--fnos-tb-bg:#202020;--fnos-tb-fg:rgba(255,255,255,0.8956);',
+          '--fnos-tb-hover:rgba(255,255,255,0.06);--fnos-tb-pressed:rgba(255,255,255,0.10);',
+          '--fnos-tb-close-hover:#C42B1C;--fnos-tb-close-pressed:#A4262C;--fnos-tb-close-fg:#FFFFFF;',
+          '--fnos-tb-acct-bg:#2D2D2D;--fnos-tb-acct-bg-hover:#323232;--fnos-tb-acct-stroke:rgba(255,255,255,0.1608);',
+          '--fnos-tb-acct-fg:rgba(255,255,255,0.6196);--fnos-tb-acct-fg-hover:rgba(255,255,255,0.8956);',
+          '--fnos-tb-acct-dd-stroke:rgba(255,255,255,0.0578);--fnos-tb-acct-item-fg:rgba(255,255,255,0.8956);',
+          '--fnos-tb-acct-item-hover:rgba(255,255,255,0.0392);--fnos-tb-acct-active:#4CC2FF;',
+          '--fnos-tb-acct-dot:#4CC2FF;--fnos-tb-acct-dot-off:rgba(255,255,255,0.2169);',
+          '--fnos-tb-acct-header:rgba(255,255,255,0.4458);--fnos-tb-acct-remove:rgba(255,255,255,0.4458);',
+          '--fnos-tb-acct-add:rgba(255,255,255,0.6196);--fnos-tb-acct-add-border:#3D3D3D;',
+          '}',
+          '}',
+          // 字形描边跟随主题（覆盖 SVG presentation attribute）；关闭按钮 hover 的白字由 JS inline !important 压过。
+          '#fnos-titlebar button svg path,#fnos-titlebar button svg line,#fnos-titlebar button svg rect{stroke:var(--fnos-tb-fg) !important;}',
+        ].join('\n');
+        (document.head || document.documentElement).appendChild(__th);
+      }
+    } catch (_) {}
+
     // ================= v4.0.28：内嵌窗标题栏的 ↻ 刷新 / ↗ 新标签打开 一律隐藏 =================
     // 用户工单：主程序内打开的所有应用（内嵌窗、独立跳出窗）标题栏都不要这两个按钮。
     // 内嵌窗的这两个按钮不是我们画的，是飞牛前端自己挂上去的（WINDOW-TYPES.md 实测）：
@@ -2290,9 +2332,9 @@ module.exports = function injectTitleBar(ctx) {
         // "另一套标题栏"。现在 __barBg 直接按偏好设值：
         // 磨砂 → frostColor 35% 底（applyStyle 可再调）；纯色 → solidColor 90%+ 底。
         const __barBg = __WINUI_LIGHT
-          ? '#F3F3F3'
+          ? 'var(--fnos-tb-bg)'
           : (__WINUI_DARK_SHELL
-          ? '#F3F3F3'
+          ? 'var(--fnos-tb-bg)'
           : (__isMainWin
           ? 'linear-gradient(180deg, rgb(6,9,21) 0%, rgb(3,6,16) 100%)'
           : (TB.material === 'frosted'
@@ -2314,7 +2356,7 @@ module.exports = function injectTitleBar(ctx) {
             'pointer-events:none',
             'border-radius:8px 8px 0 0',
             'overflow:hidden',
-            'background:#F3F3F3',
+            'background:var(--fnos-tb-bg)',
             'border-bottom:none',
             'box-shadow:none',
             'backdrop-filter:none', '-webkit-backdrop-filter:none',
@@ -2338,7 +2380,7 @@ module.exports = function injectTitleBar(ctx) {
             // v5.4.1：给标题栏加 clip。右上角是 10px 圆角，若不裁剪，关闭按钮的
             // 直角 hover 底色会顶到圆角外面，在浅色背景上又变成一块"透明方块"。
             'overflow:hidden',
-            'background:#F3F3F3',
+            'background:var(--fnos-tb-bg)',
             'border-bottom:none',
             'box-shadow:none',
             'backdrop-filter:none', '-webkit-backdrop-filter:none',
@@ -2503,20 +2545,20 @@ module.exports = function injectTitleBar(ctx) {
           menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(0,0,0,0.8956)" stroke-width="1.5" stroke-linecap="round"/></svg>';
           menuBtn.insertBefore(__menuHl, menuBtn.firstChild);
           // hover / pressed 由 JS 写到内层高亮块，CSS 覆盖不了，必须走 JS 分支
-          menuBtn.addEventListener('mouseenter', () => { __menuHlSet('rgba(0,0,0,0.06)'); });
+          menuBtn.addEventListener('mouseenter', () => { __menuHlSet('var(--fnos-tb-hover)'); });
           menuBtn.addEventListener('mouseleave', () => { __menuHlSet('transparent'); });
-          menuBtn.addEventListener('mousedown', () => { __menuHlSet('rgba(0,0,0,0.10)'); });
-          menuBtn.addEventListener('mouseup', () => { __menuHlSet('rgba(0,0,0,0.06)'); });
+          menuBtn.addEventListener('mousedown', () => { __menuHlSet('var(--fnos-tb-pressed)'); });
+          menuBtn.addEventListener('mouseup', () => { __menuHlSet('var(--fnos-tb-hover)'); });
         } else if (__WINUI_DARK_SHELL) {
           // WinUI 浅色主窗：46×34、内缩圆角高亮、无 drop-shadow、深色 ☰。
           __setCss(menuBtn, 'position:relative;width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:0;padding:0;-webkit-app-region:no-drag;');
           menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(0,0,0,0.8956)" stroke-width="1.5" stroke-linecap="round"/></svg>';
           menuBtn.insertBefore(__menuHl, menuBtn.firstChild);
           // hover / pressed 由 JS 写到内层高亮块，CSS 覆盖不了，必须走 JS 分支
-          menuBtn.addEventListener('mouseenter', () => { __menuHlSet('rgba(0,0,0,0.06)'); });
+          menuBtn.addEventListener('mouseenter', () => { __menuHlSet('var(--fnos-tb-hover)'); });
           menuBtn.addEventListener('mouseleave', () => { __menuHlSet('transparent'); });
-          menuBtn.addEventListener('mousedown', () => { __menuHlSet('rgba(0,0,0,0.10)'); });
-          menuBtn.addEventListener('mouseup', () => { __menuHlSet('rgba(0,0,0,0.06)'); });
+          menuBtn.addEventListener('mousedown', () => { __menuHlSet('var(--fnos-tb-pressed)'); });
+          menuBtn.addEventListener('mouseup', () => { __menuHlSet('var(--fnos-tb-hover)'); });
         } else {
           __setCss(menuBtn, 'width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0;-webkit-app-region:no-drag;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));');
           menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.95)" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -2567,8 +2609,8 @@ module.exports = function injectTitleBar(ctx) {
             const svgElW = b.querySelector('svg');
             if (svgElW) { __setCss(svgElW, 'display:block;pointer-events:none;flex-shrink:0;'); }
             const __isCloseW = (id === 'fnos-tb-close');
-            const __pressedBgW = __isCloseW ? '#B02A1C' : 'rgba(0,0,0,0.10)';
-            const __strokeNormalW = 'rgba(0,0,0,0.8956)';
+            const __pressedBgW = __isCloseW ? 'var(--fnos-tb-close-pressed)' : 'var(--fnos-tb-pressed)';
+            const __strokeNormalW = 'var(--fnos-tb-fg)';
             // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
             b.addEventListener('mouseenter', () => {
               b.style.background = hoverBg;
@@ -2599,8 +2641,8 @@ module.exports = function injectTitleBar(ctx) {
             const svgElD = b.querySelector('svg');
             if (svgElD) { __setCss(svgElD, 'display:block;pointer-events:none;flex-shrink:0;'); }
             const __isCloseD = (id === 'fnos-tb-close');
-            const __pressedBgD = __isCloseD ? '#A4262C' : 'rgba(0,0,0,0.10)';
-            const __strokeNormalD = 'rgba(0,0,0,0.8956)';
+            const __pressedBgD = __isCloseD ? 'var(--fnos-tb-close-pressed)' : 'var(--fnos-tb-pressed)';
+            const __strokeNormalD = 'var(--fnos-tb-fg)';
             // hover / pressed 背景由 JS 写 inline，CSS 覆盖不了，必须走 JS 分支
             b.addEventListener('mouseenter', () => {
               b.style.background = hoverBg;
@@ -2645,19 +2687,19 @@ module.exports = function injectTitleBar(ctx) {
         if (__WINUI_LIGHT) {
           // WinUI 浅色变体：10×10 / 1px 描边 glyph；close hover = #C42B1C
           minBtn = mkBtn('fnos-tb-min',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-hover)');
           maxBtn = mkBtn('fnos-tb-max',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-hover)');
           closeBtn = mkBtn('fnos-tb-close',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', '#C42B1C');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-close-hover)');
         } else if (__WINUI_DARK_SHELL) {
           // WinUI 浅色主窗：10×10 / 1px 深色描边 glyph；close hover = #C42B1C
           minBtn = mkBtn('fnos-tb-min',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5H10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-hover)');
           maxBtn = mkBtn('fnos-tb-max',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'rgba(0,0,0,0.06)');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-hover)');
           closeBtn = mkBtn('fnos-tb-close',
-            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', '#C42B1C');
+            '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10" stroke="rgba(0,0,0,0.8956)" stroke-width="1"/></svg>', 'var(--fnos-tb-close-hover)');
         } else {
         minBtn = mkBtn('fnos-tb-min',
           '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M3 8H13" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/></svg>', 'rgba(255,255,255,0.22)');
@@ -4031,17 +4073,17 @@ module.exports = function injectTitleBar(ctx) {
           }
           #fnos-acct-trigger {
             width: 40px; height: 40px; display: flex; align-items: center; justify-content: center;
-            background: #FFFFFF;
-            border: 1px solid rgba(0,0,0,0.1608);
+            background: var(--fnos-tb-acct-bg);
+            border: 1px solid var(--fnos-tb-acct-stroke);
             border-radius: 50%;
-            color: rgba(0,0,0,0.6196); cursor: pointer;
+            color: var(--fnos-tb-acct-fg); cursor: pointer;
             box-shadow: 0 2px 8px rgba(0,0,0,0.14);
             user-select: none;
             transition: background 0.25s, color 0.25s, box-shadow 0.25s, transform 0.25s;
           }
           #fnos-acct-trigger:hover {
-            background: #F6F6F6;
-            color: rgba(0,0,0,0.8956);
+            background: var(--fnos-tb-acct-bg-hover);
+            color: var(--fnos-tb-acct-fg-hover);
             transform: scale(1.06);
             box-shadow: 0 2px 8px rgba(0,0,0,0.14);
           }
@@ -4049,8 +4091,8 @@ module.exports = function injectTitleBar(ctx) {
           #fnos-acct-dropdown {
             position: absolute; left: 40px; top: 50%; transform: translateY(-50%);
             min-width: 200px; max-width: 280px;
-            background: #FFFFFF;
-            border: 1px solid rgba(0,0,0,0.0578);
+            background: var(--fnos-tb-acct-bg);
+            border: 1px solid var(--fnos-tb-acct-dd-stroke);
             border-radius: 8px;
             box-shadow: 0 8px 16px rgba(0,0,0,0.14), 0 0 1px rgba(0,0,0,0.08);
             padding: 8px 0;
@@ -4059,29 +4101,29 @@ module.exports = function injectTitleBar(ctx) {
           .fnos-acct-hidden { opacity: 0 !important; pointer-events: none !important; }
           #fnos-account-switcher.acct-on-right #fnos-acct-dropdown { left: auto; right: 40px; }
           .fnos-acct-header {
-            padding: 8px 16px 6px; font-size: 11px; color: rgba(0,0,0,0.4458);
+            padding: 8px 16px 6px; font-size: 11px; color: var(--fnos-tb-acct-header);
             text-transform: uppercase; letter-spacing: 0;
           }
           .fnos-acct-item {
             padding: 8px 16px; cursor: pointer; font-size: 13px;
-            color: rgba(0,0,0,0.8956); display: flex; align-items: center; gap: 8px;
+            color: var(--fnos-tb-acct-item-fg); display: flex; align-items: center; gap: 8px;
             transition: background 0.15s;
           }
-          .fnos-acct-item:hover { background: rgba(0,0,0,0.0392); }
-          .fnos-acct-item.active { color: #005A9E; }
+          .fnos-acct-item:hover { background: var(--fnos-tb-acct-item-hover); }
+          .fnos-acct-item.active { color: var(--fnos-tb-acct-active); }
           .fnos-acct-item .acct-dot {
             width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
           }
-          .fnos-acct-item.active .acct-dot { background: #0078D4; }
-          .fnos-acct-item:not(.active) .acct-dot { background: rgba(0,0,0,0.2169); }
+          .fnos-acct-item.active .acct-dot { background: var(--fnos-tb-acct-dot); }
+          .fnos-acct-item:not(.active) .acct-dot { background: var(--fnos-tb-acct-dot-off); }
           .fnos-acct-item .acct-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
           .fnos-acct-item .acct-remove {
-            opacity: 0; font-size: 14px; color: rgba(0,0,0,0.4458);
+            opacity: 0; font-size: 14px; color: var(--fnos-tb-acct-remove);
             transition: opacity 0.15s, color 0.15s; padding: 2px 4px;
           }
           .fnos-acct-item:hover .acct-remove { opacity: 1; }
           .fnos-acct-item .acct-remove:hover { color: #C42B1C; }
-          #fnos-acct-add { color: rgba(0,0,0,0.6196); border-top: 1px solid #E0E0E0; margin-top: 4px; padding-top: 10px; }
+          #fnos-acct-add { color: var(--fnos-tb-acct-add); border-top: 1px solid var(--fnos-tb-acct-add-border); margin-top: 4px; padding-top: 10px; }
         ` : `
           #fnos-account-switcher {
             position: fixed; left: 8px; top: 50%; transform: translateY(-50%);

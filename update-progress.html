@@ -48,6 +48,32 @@
   html.fnos-ui-transparent .pct,
   html.fnos-ui-transparent .info { text-shadow: none; }
   html.fnos-ui-transparent .info { color: rgba(0,0,0,0.6062); }
+
+  @media (prefers-color-scheme: dark) {
+    .card {
+      background: #2D2D2D;
+      border-color: rgba(255,255,255,0.12);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.36);
+      color: rgba(255,255,255,0.8956);
+    }
+    .pct { color: #4CC2FF; }
+    .bar { background: rgba(255,255,255,0.06); }
+    .bar i { background: #4CC2FF; }
+    .info { color: rgba(255,255,255,0.6062); }
+    button {
+      color: rgba(255,255,255,0.8956);
+      background: #2D2D2D;
+      border-color: rgba(255,255,255,0.12);
+    }
+    button:hover { background: rgba(255,255,255,0.06); }
+    button:active { background: rgba(255,255,255,0.10); }
+    html.fnos-ui-transparent .card {
+      background: rgba(45,45,45,var(--fnos-ui-a,0.92));
+      border-color: rgba(255,255,255,0.12);
+    }
+    html.fnos-ui-transparent .bar { background: rgba(255,255,255,0.06); }
+    html.fnos-ui-transparent .info { color: rgba(255,255,255,0.6062); }
+  }
 </style>
 </head>
 <body>

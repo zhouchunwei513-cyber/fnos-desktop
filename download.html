@@ -86,6 +86,30 @@
     .btn:active { background: rgba(0,0,0,0.10); }
     .done .title { color: #0078D4; }
     .done .bar { display: none; }
+
+    @media (prefers-color-scheme: dark) {
+      .card {
+        background: #2D2D2D;
+        border-color: rgba(255,255,255,0.12);
+        box-shadow: 0 2px 8px rgba(0,0,0,0.36);
+        color: rgba(255,255,255,0.8956);
+      }
+      .icon { background: #4CC2FF; }
+      .icon svg { color: #202020; }
+      .sub { color: rgba(255,255,255,0.6062); }
+      .bar { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+      .fill { background: #4CC2FF; }
+      .foot { color: rgba(255,255,255,0.6062); }
+      .pct { color: #4CC2FF; }
+      .btn {
+        background: #2D2D2D;
+        border-color: rgba(255,255,255,0.12);
+        color: rgba(255,255,255,0.8956);
+      }
+      .btn:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+      .btn:active { background: rgba(255,255,255,0.10); }
+      .done .title { color: #4CC2FF; }
+    }
   </style>
 </head>
 <body>

@@ -122,6 +122,32 @@
 html.fnos-ui-transparent body { background: rgba(243,243,243,var(--fnos-ui-a,.92)) !important; }
 html.fnos-ui-transparent .bg { display: none !important; }
 html.fnos-ui-transparent .item { background: rgba(255,255,255,.75) !important; }
+
+@media (prefers-color-scheme: dark) {
+  body { color: rgba(255,255,255,0.8956); background: #202020; }
+  .bg { background: #202020; }
+  .qr { background: #2D2D2D; border-color: rgba(255,255,255,0.12); box-shadow: none; }
+  .qr .cap { color: rgba(255,255,255,0.4458); }
+  .lead { color: rgba(255,255,255,0.6062); }
+  .lead b { color: rgba(255,255,255,0.8956); }
+  .badge { color: #4CC2FF; background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+  .sec-title { color: rgba(255,255,255,0.6062); }
+  .sec-title::after { background: rgba(255,255,255,0.06); }
+  .item { background: #2D2D2D; border-color: rgba(255,255,255,0.12); }
+  .item .k { color: rgba(255,255,255,0.6062); }
+  .item .v { color: rgba(255,255,255,0.6062); }
+  .item .v b { color: rgba(255,255,255,0.8956); }
+  .item.hi { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+  .item.hi .v, .item.hi .k { color: #4CC2FF; }
+  .note { color: rgba(255,255,255,0.6062); background: #272727; border-color: rgba(255,255,255,0.12); }
+  .note b { color: rgba(255,255,255,0.8956); }
+  .sign { color: rgba(255,255,255,0.4458); }
+  .btn { color: rgba(255,255,255,0.8956); background: #2D2D2D; border-color: rgba(255,255,255,0.12); }
+  .btn:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); color: rgba(255,255,255,0.8956); }
+  .btn:active { background: rgba(255,255,255,0.10); }
+  html.fnos-ui-transparent body { background: rgba(32,32,32,var(--fnos-ui-a,.92)) !important; }
+  html.fnos-ui-transparent .item { background: rgba(45,45,45,.75) !important; }
+}
 </style>
 </head>
 <body>

@@ -350,6 +350,19 @@
         </div>
       </div>
 
+        <!-- 主题三态（浅色 / 深色 / 跟随系统）—— 客户端设置页接管，选择后立即生效 -->
+        <div class="color-picker-row" style="display:flex">
+          <div>
+            <div class="hotkey-title">外观主题</div>
+            <div class="hotkey-sub">全应用（标题栏、菜单、设置、登录、锁屏与各辅助页）统一深浅色。浅色 / 深色立即生效；跟随系统则按 Windows 的应用主题自动切换。选择后即时生效并锁定为程序内设置。</div>
+          </div>
+          <div class="tb-material-group" data-theme-mode>
+            <button type="button" class="tb-mat-btn" data-thememode="10">浅色</button>
+            <button type="button" class="tb-mat-btn" data-thememode="20">深色</button>
+            <button type="button" class="tb-mat-btn" data-thememode="30">跟随系统</button>
+          </div>
+        </div>
+
         <!-- v3.0.76（用户要求：删除深色模式，改为调透明度）：开关 -> 百分比滑块，拖动即时预览 -->
         <div class="color-picker-row" style="display:flex">
           <div>

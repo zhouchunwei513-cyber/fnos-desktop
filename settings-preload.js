@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld('fnosSettings', {
   // v3.0.38：删除已安装皮肤
   deleteSkin: (name) => ipcRenderer.invoke('settings:delete-skin', { name: String(name || '') }),
   close: () => ipcRenderer.send('settings:close'),
+  // 主题三态（10=浅色 / 20=深色 / 30=跟随系统）—— 客户端设置页接管，
+  // 写入后 clientThemeLocked=true，NAS 页面不再覆盖；全应用 prefers-color-scheme 立即跟随。
+  setThemeMode: (mode) => ipcRenderer.invoke('settings:set-theme-mode', { mode: String(mode || '30') }),
 });
 
 // v2.15.3：全平台注入。macOS 用 titleBarStyle:hiddenInset（原生红绿灯内嵌），标题栏只画 ☰菜单+拖动、

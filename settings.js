@@ -675,6 +675,27 @@
   });
   syncBallUI();
 
+  // ===== 主题三态（浅色 / 深色 / 跟随系统）—— 客户端设置页接管 =====
+  // 选择后立即 setThemeMode（落盘 + clientThemeLocked + 全应用 prefers-color-scheme 跟随），
+  // 无需点「保存界面设置」。回填读 info.osThemeMode（10/20/30，缺省 30 跟随系统）。
+  (function () {
+    const grp = document.querySelector('[data-theme-mode]');
+    if (!grp) return;
+    const norm = (v) => (v === '10' || v === '20' || v === '30') ? v : '30';
+    const sync = (mode) => {
+      const m = norm(mode);
+      grp.querySelectorAll('.tb-mat-btn').forEach((b) => { b.classList.toggle('active', b.getAttribute('data-thememode') === m); });
+    };
+    grp.addEventListener('click', async (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.tb-mat-btn') : null;
+      if (!btn) return;
+      const mode = norm(btn.getAttribute('data-thememode'));
+      sync(mode);
+      try { await fnosSettings.setThemeMode(mode); } catch (_) {}
+    });
+    try { fnosSettings.getSettings().then((info) => { try { sync(info && info.osThemeMode); } catch (_) {} }).catch(() => {}); } catch (_) {}
+  })();
+
   // 载入当前设置填充界面
   fnosSettings.getSettings().then((info) => {
     try {

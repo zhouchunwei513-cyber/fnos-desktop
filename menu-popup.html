@@ -141,6 +141,26 @@
       transform: none;
     }
   }
+
+  /* ===== 深色 WinUI —— 跟随 prefers-color-scheme（主进程 themeSource 驱动） ===== */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --wui-bg: #202020;
+      --wui-surface: #2D2D2D;
+      --wui-stroke: rgba(255,255,255,0.12);
+      --wui-stroke-soft: rgba(255,255,255,0.06);
+      --wui-text: rgba(255,255,255,0.8956);
+      --wui-text-2: rgba(255,255,255,0.6062);
+      --wui-text-3: rgba(255,255,255,0.4458);
+      --wui-accent: #4CC2FF;
+    }
+    .panel,
+    body.glass .panel { box-shadow: 0 2px 8px rgba(0,0,0,0.36); }
+    .item:not(.disabled):hover,
+    body.glass .item:not(.disabled):hover { background: rgba(255,255,255,0.06); }
+    .item:not(.disabled):active,
+    body.glass .item:not(.disabled):active { background: rgba(255,255,255,0.10); }
+  }
 </style>
 </head>
 <body class="dark">

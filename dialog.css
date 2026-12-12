@@ -183,3 +183,33 @@ html.fnos-ui-transparent .detail { background: rgba(249,249,249,.92); border-col
 html.fnos-ui-transparent .btn { color: var(--text); }
 html.fnos-ui-transparent .btn-primary,
 html.fnos-ui-transparent .btn-danger { color: #FFFFFF; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #202020;
+    --card-bg: #2D2D2D;
+    --card-border: rgba(255,255,255,0.12);
+    --text: rgba(255,255,255,0.8956);
+    --muted: rgba(255,255,255,0.6062);
+    --btn-primary: #4CC2FF;
+  }
+  .card { box-shadow: 0 2px 8px rgba(0,0,0,0.36); }
+  .message::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.20); }
+  .detail { background: #272727; }
+  .detail::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.20); }
+  .btn { background: #2D2D2D; }
+  .btn:hover { background: rgba(255,255,255,0.06); }
+  .btn:active { background: rgba(255,255,255,0.10); }
+  .btn-primary { color: #202020; background: #4CC2FF; border-color: #4CC2FF; }
+  .btn-primary:hover { background: #47B1E8; border-color: #47B1E8; color: #202020; }
+  .btn-primary:active { background: #42A1D2; border-color: #42A1D2; }
+  .btn-danger { color: #FFFFFF; background: #C42B1C; border-color: #C42B1C; }
+  .btn-danger:hover { background: #A4262C; border-color: #A4262C; color: #FFFFFF; }
+  .btn-danger:active { background: #A4262C; border-color: #A4262C; }
+  html.fnos-ui-transparent .card {
+    background: rgba(45,45,45,var(--fnos-ui-a,.92));
+    box-shadow: 0 2px 8px rgba(0,0,0,0.36);
+  }
+  html.fnos-ui-transparent .detail { background: rgba(39,39,39,.92); }
+  html.fnos-ui-transparent .btn-primary { color: #202020; }
+}

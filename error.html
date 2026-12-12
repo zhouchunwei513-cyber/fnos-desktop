@@ -91,6 +91,22 @@
     .acts{margin-top:14px}
     .foot{margin-top:12px;font-size:11.5px}
   }
+
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#202020; --fg:rgba(255,255,255,0.8956); --muted:rgba(255,255,255,0.6062);
+      --line:rgba(255,255,255,0.12); --card:#2D2D2D; --soft:#272727;
+      --accent:#FF99A4; --accent-soft:rgba(255,255,255,0.06);
+      --primary:#4CC2FF; --primary-fg:#202020;
+      --shadow:0 2px 8px rgba(0,0,0,0.36);
+    }
+    .card{box-shadow:none}
+    button{background:#2D2D2D}
+    button:hover{background:rgba(255,255,255,0.06)}
+    button:active{background:rgba(255,255,255,0.10)}
+    button.primary:hover{background:#47B1E8; border-color:#47B1E8}
+    .toast{background:#2D2D2D}
+  }
 </style>
 </head>
 <body>

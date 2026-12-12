@@ -95,6 +95,19 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   body[data-maximized="true"] #titlebar { padding-top: 0; }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --tb-bg: #202020;
+      --tb-fg: rgba(255,255,255,0.8956);
+      --tb-accent: #4CC2FF;
+      --tb-btn-hover: rgba(255,255,255,0.06);
+      --tb-btn-active: rgba(255,255,255,0.10);
+      --tb-close-hover: #C42B1C;
+    }
+    #loader { color: rgba(255,255,255,0.6062); }
+    .spinner { border: 2px solid rgba(255,255,255,0.12); border-top-color: var(--tb-accent); }
+  }
 </style>
 </head>
 <body>

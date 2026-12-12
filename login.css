@@ -39,6 +39,26 @@
   --font: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
 }
 
+/* ============ 深色 WinUI —— 跟随 prefers-color-scheme（主进程 themeSource 驱动） ============ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wui-bg:           #202020;
+    --wui-surface:      #2D2D2D;
+    --wui-surface-2:    #272727;
+    --wui-stroke:       rgba(255,255,255,0.12);
+    --wui-stroke-soft:  rgba(255,255,255,0.06);
+    --wui-text:         rgba(255,255,255,0.8956);
+    --wui-text-2:       rgba(255,255,255,0.6062);
+    --wui-text-3:       rgba(255,255,255,0.4458);
+    --wui-text-on-accent: #000000;
+    --wui-accent:       #4CC2FF;
+    --wui-accent-hover: #47B1E8;
+    --wui-accent-press: #42A1D2;
+    --wui-danger:       #FF99A4;
+    --wui-danger-press: #FF99A4;
+  }
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {

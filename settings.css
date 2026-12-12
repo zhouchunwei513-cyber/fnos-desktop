@@ -114,6 +114,98 @@
 }
 
 /* ==========================================================================
+   深色 WinUI —— 跟随 prefers-color-scheme（主进程 nativeTheme.themeSource 驱动）。
+   只覆盖 :root 变量，组件样式零改动；浅色为默认，变量名与浅色一一对应。
+   ========================================================================== */
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* ---------- 表面 / 背景 ---------- */
+    --wui-bg-window:        #202020;
+    --wui-bg-layer:         #2D2D2D;
+    --wui-bg-card:          #2D2D2D;
+    --wui-bg-card-2:        #323232;
+    --wui-bg-card-3:        #272727;
+    --wui-bg-card-4:        #2D2D2D;
+    --wui-bg-subtle:        rgba(255,255,255,0.0326);
+    --wui-bg-subtle-2:      rgba(255,255,255,0.0522);
+    --wui-bg-row-hover:     rgba(255,255,255,0.0522);
+
+    /* ---------- 描边 ---------- */
+    --wui-stroke-card:      rgba(255,255,255,0.0837);
+    --wui-stroke-card-solid:#1D1D1D;
+    --wui-stroke-control:   rgba(255,255,255,0.1608);
+    --wui-stroke-strong:    rgba(255,255,255,0.4458);
+    --wui-stroke-strong-dis:rgba(255,255,255,0.3176);
+    --wui-stroke-surface:   rgba(117,117,117,0.4);
+    --wui-stroke-divider:   #3D3D3D;
+    --wui-stroke-on-accent: rgba(0,0,0,0.08);
+
+    /* ---------- 文本 ---------- */
+    --wui-text-primary:     rgba(255,255,255,0.8956);
+    --wui-text-secondary:   rgba(255,255,255,0.6196);
+    --wui-text-tertiary:    rgba(255,255,255,0.4458);
+    --wui-text-disabled:    rgba(255,255,255,0.3608);
+    --wui-text-on-accent:   #000000;
+    --wui-text-on-accent-2: rgba(0,0,0,0.7);
+    --wui-text-accent:      #4CC2FF;
+
+    /* ---------- 控件填充 ---------- */
+    --wui-control-fill:         #2B2B2B;
+    --wui-control-fill-hover:   #323232;
+    --wui-control-fill-pressed: #2A2A2A;
+    --wui-control-fill-disabled:#2A2A2A;
+    --wui-control-fill-input:   #1E1E1E;
+
+    /* ---------- 强调色 ---------- */
+    --wui-accent:           #4CC2FF;
+    --wui-accent-hover:     #47B1E8;
+    --wui-accent-pressed:   #42A1D2;
+    --wui-accent-disabled:  #3A4A55;
+    --wui-accent-subtle:    rgba(76,194,255,0.10);
+
+    /* ---------- 状态语义色 ---------- */
+    --wui-critical:         #FF99A4;
+    --wui-critical-bg:      #442726;
+    --wui-critical-stroke:  rgba(255,153,164,0.35);
+    --wui-success:          #92C353;
+    --wui-success-bg:       #1F3A1F;
+    --wui-success-stroke:   rgba(146,195,83,0.30);
+    --wui-caution:          #FCE100;
+    --wui-caution-bg:       #433519;
+    --wui-caution-stroke:   rgba(252,225,0,0.30);
+    --wui-info:             #4CC2FF;
+    --wui-info-bg:          #1A2B3A;
+    --wui-info-stroke:      rgba(76,194,255,0.30);
+    --wui-neutral:          rgba(255,255,255,0.4458);
+    --wui-neutral-bg:       rgba(255,255,255,0.0326);
+
+    /* ---------- 焦点 ---------- */
+    --wui-focus:            #4CC2FF;
+    --wui-focus-outer:      rgba(255,255,255,0.8956);
+    --wui-focus-inner:      rgba(0,0,0,0.7);
+    --wui-focus-ring:       rgba(76,194,255,0.25);
+
+    /* ---------- 开关 / 滑块 ---------- */
+    --wui-toggle-on:        #4CC2FF;
+    --wui-toggle-off-stroke:rgba(255,255,255,0.4458);
+    --wui-toggle-knob-off:  rgba(255,255,255,0.6196);
+    --wui-slider-track:     rgba(255,255,255,0.2169);
+    --wui-slider-thumb:     #4CC2FF;
+    --wui-slider-thumb-stroke: rgba(255,255,255,0.1608);
+
+    /* ---------- 阴影（卡片不用阴影，只给浮层） ---------- */
+    --wui-shadow-card:      none;
+    --wui-shadow-flyout:    0 8px 16px rgba(0,0,0,0.36), 0 0 1px rgba(0,0,0,0.28);
+    --wui-shadow-tooltip:   0 4px 8px rgba(0,0,0,0.36);
+    --wui-shadow-thumb:     0 2px 4px rgba(0,0,0,0.36);
+
+    /* ---------- 滚动条 ---------- */
+    --wui-scrollbar-thumb:       rgba(255,255,255,0.16);
+    --wui-scrollbar-thumb-hover: rgba(255,255,255,0.28);
+  }
+}
+
+/* ==========================================================================
    1. 字体族与页面骨架（覆写 lock.css 的 html,body）
    ========================================================================== */
 html, body {

@@ -7909,55 +7909,45 @@ const APP_UI_INJECT_CSS = [
   '.el-aside, .aside-container, .menu-container, .drawer, .side-panel,',
   '[class*="sidebar"], [class*="side-bar"], [class*="side-nav"], [class*="left-nav"],',
   '[class*="left-sidebar"], [class*="aside"] {',
-  '  background: rgba(18, 22, 32, 0.42) !important;',
-  '  backdrop-filter: blur(18px) saturate(1.35) !important;',
-  '  -webkit-backdrop-filter: blur(18px) saturate(1.35) !important;',
-  '  border-right: 1px solid rgba(255,255,255,0.08) !important;',
+  '  background: #F9F9F9 !important;',
+  '  border-right: 1px solid rgba(0,0,0,0.06) !important;',
   '  box-shadow: none !important;',
   '}',
   // v2.0.0：弹窗/对话框液态玻璃
   '[role="dialog"], .modal, .dialog, .el-dialog, .ant-modal, .popup, .overlay-panel {',
-  '  background: rgba(20, 22, 35, 0.72) !important;',
-  '  backdrop-filter: blur(28px) saturate(1.8) !important;',
-  '  -webkit-backdrop-filter: blur(28px) saturate(1.8) !important;',
-  '  border: 1px solid rgba(255,255,255,0.1) !important;',
-  '  border-radius: 18px !important;',
-  '  box-shadow: 0 24px 64px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.15) !important;',
+  '  background: #FFFFFF !important;',
+  '  border: 1px solid rgba(0,0,0,0.12) !important;',
+  '  border-radius: 8px !important;',
+  '  box-shadow: 0 2px 8px rgba(0,0,0,0.10) !important;',
   '}',
   // v2.0.0：卡片/面板液态玻璃
   '.card, .panel, .el-card, .ant-card, [class*="card"], [class*="panel"] {',
-  '  background: rgba(255,255,255,0.05) !important;',
-  '  backdrop-filter: blur(16px) saturate(1.4) !important;',
-  '  -webkit-backdrop-filter: blur(16px) saturate(1.4) !important;',
-  '  border: 1px solid rgba(255,255,255,0.08) !important;',
-  '  border-radius: 14px !important;',
-  '  box-shadow: 0 8px 32px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.08) !important;',
+  '  background: #FFFFFF !important;',
+  '  border: 1px solid rgba(0,0,0,0.12) !important;',
+  '  border-radius: 8px !important;',
+  '  box-shadow: none !important;',
   '}',
   // v2.0.0：按钮液态玻璃（排除自定义标题栏按钮，避免裁剪SVG图标）
   'button:not(#fnos-tb-min):not(#fnos-tb-max):not(#fnos-tb-close):not(#fnos-tb-menu), .btn, .el-button, .ant-btn, [role="button"] {',
-  '  border-radius: 20px !important;',
-  '  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;',
-  '}',
-  'button:not(#fnos-tb-min):not(#fnos-tb-max):not(#fnos-tb-close):not(#fnos-tb-menu):hover, .btn:hover, .el-button:hover, .ant-btn:hover, [role="button"]:hover {',
-  '  transform: translateY(-1px) !important;',
-  '  box-shadow: 0 6px 20px rgba(0,0,0,0.25) !important;',
+  '  border-radius: 4px !important;',
+  '  transition: background 0.1s ease !important;',
   '}',
   // v2.0.3：标题栏按钮SVG图标保护
   '#fnos-tb-min svg, #fnos-tb-max svg, #fnos-tb-close svg, #fnos-tb-menu svg {',
   '  display: block !important; pointer-events: none !important;',
   '}',
-  '#fnos-tb-close svg path { stroke: #fff !important; }',
+  '#fnos-tb-close svg path { stroke: rgba(0,0,0,0.8956) !important; }',
   // v2.0.0：输入框液态玻璃
   'input, textarea, .el-input__inner, .ant-input {',
-  '  background: rgba(255,255,255,0.06) !important;',
-  '  border: 1px solid rgba(255,255,255,0.1) !important;',
-  '  border-radius: 10px !important;',
-  '  transition: all 0.2s ease !important;',
+  '  background: #FFFFFF !important;',
+  '  border: 1px solid rgba(0,0,0,0.12) !important;',
+  '  border-radius: 4px !important;',
+  '  transition: border-color 0.1s ease !important;',
   '}',
   'input:focus, textarea:focus, .el-input__inner:focus, .ant-input:focus {',
-  '  background: rgba(255,255,255,0.1) !important;',
-  '  border-color: rgba(99,102,241,0.5) !important;',
-  '  box-shadow: 0 0 0 3px rgba(99,102,241,0.15) !important;',
+  '  background: #FFFFFF !important;',
+  '  border-color: #0078D4 !important;',
+  '  box-shadow: none !important;',
   '}',
 ].join('\n');
 
@@ -17019,21 +17009,18 @@ function __showUpdChecking() {
   });
   win.__isGlassDialog = true;
   win.__noTop = true; // v3.0.24：不参与「阻挡窗强行 screen-saver 置顶」（见 _applyMpvLayer）
-  // v3.0.69：检查中悬浮窗跟随「透明界面」——深色皮 = 深色玻璃底；透明皮 = 淡蒙层（与设置页同一套）
-  // v3.0.76：toast 背景也跟透明度走（原来是 .38 与实底二选一）
-  const __trPct = __uiAlphaPct();
-  const __tr = __trPct > 0;
-  const __trA = __uiAlphaCss(__trPct);
+  // WinUI 浅色：检查中悬浮窗统一为白底浮层（8px 圆角 + 1px 描边 + 淡阴影），
+  // 不再跟随「透明界面」滑块，与已改好的 update-progress.html 保持同一套浅色 WinUI 视觉。
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>'
     + 'html,body{margin:0;height:100%;background:transparent;overflow:hidden}'
-    + '.c{box-sizing:border-box;height:100%;border-radius:16px;display:flex;align-items:center;gap:12px;padding:0 18px;-webkit-app-region:drag;'
-    + 'background:' + (__tr ? ('rgba(5,6,10,' + __trA + ')') : 'linear-gradient(160deg,rgba(20,26,44,.97),rgba(8,11,20,.98))') + ';border:1px solid rgba(255,255,255,.14);'
-    + 'box-shadow:0 20px 50px -18px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.08);'
-    + 'color:#e9efff;font-family:"Microsoft YaHei",system-ui,sans-serif}'
-    + '.s{width:18px;height:18px;border:2px solid rgba(255,255,255,.18);border-top-color:#7cecff;border-right-color:#7c83ff;'
+    + '.c{box-sizing:border-box;height:100%;border-radius:8px;display:flex;align-items:center;gap:12px;padding:0 18px;-webkit-app-region:drag;'
+    + 'background:#FFFFFF;border:1px solid rgba(0,0,0,0.12);'
+    + 'box-shadow:0 2px 8px rgba(0,0,0,0.10);'
+    + 'color:rgba(0,0,0,0.8956);font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}'
+    + '.s{width:18px;height:18px;border:2px solid rgba(0,0,0,0.12);border-top-color:#0078D4;border-right-color:#0078D4;'
     + 'border-radius:50%;animation:sp .9s linear infinite;flex:0 0 auto}'
     + '@keyframes sp{to{transform:rotate(360deg)}}'
-    + '.t{font-size:12.5px;font-weight:600}.d{margin-top:3px;font-size:10.5px;color:#7d8ba5}'
+    + '.t{font-size:12.5px;font-weight:600;color:rgba(0,0,0,0.8956)}.d{margin-top:3px;font-size:10.5px;color:rgba(0,0,0,0.6062)}'
     + '</style></head><body><div class="c"><div class="s"></div><div>'
     + '<div class="t">正在检查更新…</div><div class="d">三条通道并行，最长约 11 秒</div>'
     + '</div></div></body></html>';

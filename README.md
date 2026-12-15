@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.48-blue)
+![version](https://img.shields.io/badge/version-5.4.49-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.48**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.49**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.48-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.49-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,11 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.48（当前）
+### v5.4.49（当前）
+
+- **修复飞牛音乐设置页右上角「关闭(X)」按钮不见**：标题栏注入的「假窗控清理器」把音乐 App 自己那个 44×44 浮动关闭按钮误判成「假窗口控制组」并 `display:none`（根因：计数把 0×0 的液态玻璃 filter `<svg>` 也算进去 → 单按钮 cnt=2）。现改为只数可见后代 + 带 aria-label/title 的单个 button 豁免
+
+### v5.4.48
 
 - **修复飞牛音乐底部控制栏播放进度条拖不动**：撤回 v4.0.83 的 `.music-player-glass{transform:scale(.8)}`，播放条恢复默认比例与大小（576×72，宽窗 100% 宽 ×72）
   - 根因：缩放后播放条根容器 `getBoundingClientRect().height` 变成 57.6，而音乐前端「鼠标移到条底部才展开进度条」的判定是 `localY ∈ [59,72]`（展开后 `[40,72]`）→ 永远够不到 59 → `isProgressHovered` 恒为 false → 进度 `input` 恒 `pointer-events:none`，既不能悬停展开、更不能拖动

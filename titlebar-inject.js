@@ -202,7 +202,20 @@ module.exports = function injectTitleBar(ctx) {
                   if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                   const r = el.getBoundingClientRect();
                   if (r.width <= 0 || r.height <= 0) continue;
-                  const cnt = el.querySelectorAll('button, [role="button"], [class*="btn" i], [class*="close" i], [class*="win-ctrl" i], [class*="titlebar" i], [class*="title-bar" i], svg, [class*="ctrl" i]').length;
+                  // v5.4.49（问题1）：cnt 只数「看得见」的后代——0×0 的装饰性 <svg>（液态玻璃的
+                  // filter defs、图标 sprite）不算。否则音乐 App 右上角 44×44 的「关闭设置」叉号
+                  // 按钮（1 个真 svg + 1 个 h-0 w-0 的 filter svg）cnt=2，被当成「假窗控组」藏掉
+                  // （fnos-diag.log 实锤：kind=fake-winbtns tag=BUTTON rect=[1225,50,44,44]）。
+                  let cnt = 0;
+                  try {
+                    const __cntEls = el.querySelectorAll('button, [role="button"], [class*="btn" i], [class*="close" i], [class*="win-ctrl" i], [class*="titlebar" i], [class*="title-bar" i], svg, [class*="ctrl" i]');
+                    for (let __ci = 0; __ci < __cntEls.length; __ci++) {
+                      try {
+                        const __cr = __cntEls[__ci].getBoundingClientRect();
+                        if (__cr.width > 0 && __cr.height > 0) cnt++;
+                      } catch (_) {}
+                    }
+                  } catch (_) {}
                   // v2.5.6 r22（问题1）：窗控符号文本判定——"—▣✕"文本字符假窗控被 !text 条件
                   // 排除=漏杀真凶（r22 截图 1 黄框实锤）；窗控符号集（横线/方框/叉号 unicode）
                   // 视为无文本；文本=窗控符号序列直接命中形态 A3。
@@ -247,8 +260,11 @@ module.exports = function injectTitleBar(ctx) {
                     } catch (_) {}
                     return hit;
                   })();
-                  const __winGroup = r.top <= 110 && (vw - r.right) <= 96 && r.width <= 320 && r.height <= 72 && cnt >= 2 && __noTxt && __svgSig >= 1;
-                  const fakeWinBtns = (r.top <= 180 && (vw - r.right) <= 320 && r.width <= 720 && r.height <= 160 && cnt >= 2 && __noTxt && (__pos === 'fixed' || __pos === 'absolute'))
+                  // v5.4.49（问题1）：带 aria-label/title 的「单个 <button>」是真功能按钮（与形态 D
+                  // 同一防线），不能当「假窗控组」；假窗控组本身是容器 div（组内按钮带 label 不影响容器命中）。
+                  const __labeledBtn = (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') && !!(el.getAttribute('aria-label') || el.getAttribute('title'));
+                  const __winGroup = !__labeledBtn && r.top <= 110 && (vw - r.right) <= 96 && r.width <= 320 && r.height <= 72 && cnt >= 2 && __noTxt && __svgSig >= 1;
+                  const fakeWinBtns = (!__labeledBtn && r.top <= 180 && (vw - r.right) <= 320 && r.width <= 720 && r.height <= 160 && cnt >= 2 && __noTxt && (__pos === 'fixed' || __pos === 'absolute'))
                     || (r.top <= 8 && r.height <= 56 && r.width >= vw * 0.5 && cnt >= 3 && __noTxt)
                     || (r.top <= 120 && (vw - r.right) <= 260 && r.width <= 560 && r.height <= 90 && __winctlOnly && (__pos === 'fixed' || __pos === 'absolute'))
                     || __winGroup;

@@ -1,3 +1,17 @@
+## 5.4.49（2026-12-15）
+
+用户工单：飞牛音乐点右上角「设置」齿轮后，**设置页右上角的关闭（X）按钮不见了**（48 版本开始注意到；浏览器里同一页面 X 正常）。
+
+- 根因：**不是 5.4.48 的改动**——是 v2.5.7 r23 起就有的「**假窗控清理器**」（`titlebar-inject.js` 里 `appview.chrome-fix` 的 `__apply()`）把音乐 App 自己的浮动关闭按钮误杀了：
+  - 音乐前端在右上角渲染一个 `position:absolute; right:0; top:0; z-index:10001` 的 44×44 `<button aria-label="关闭设置" title="关闭设置">`（设置页打开时从 `opacity:0 / translateX(20px)` 淡入，平时也在 DOM 里）。它内部是 1 个可见的 X 图标 `<svg>`（20px）+ 1 个 `h-0 w-0` 的液态玻璃 `filter` defs `<svg>`。
+  - 清理器判断「假窗控组」用的是 `cnt = el.querySelectorAll('button,…,svg,…').length >= 2`（**把 0×0 的装饰 svg 也数进去**）→ 这个单按钮 cnt=2、无文本、贴右上（`vw - right = 20px`、top=50）、`__svgSig>=1`（叉号两条交叉线）→ 命中 `__winGroup` / `fakeWinBtns` → 被写 `display:none !important`。
+  - 实锤（单位机 `%APPDATA%\fnos-client\logs\fnos-diag.log`）：`kind:fake-winbtns tag:BUTTON cls:"semi-button semi-button-primary semi-button-borderless flex …" rect:[1225,50,44,44]`；CDP 复核：该按钮 inline style 末尾多出 `display: none !important`，手动去掉后它就在 `1205,50 44×44`、`opacity:1`、`pointer-events:auto`，正是浏览器截图里 X 的位置。
+- 修复（`titlebar-inject.js` 清理器）：
+  1. `cnt` 改为**只数看得见（rect>0）的后代**——0×0 的装饰 svg（液态玻璃 filter defs 等）不再计数 → 该单按钮 cnt=1，组判定不再命中；
+  2. 「带 `aria-label`/`title` 的单个 `<button>`」豁免组判定（与形态 D `fakeBtnOne` 同一防线：真功能按钮都有 label，假窗控组是容器 div，组内按钮带 label 不影响容器命中）。
+- 影响面：只影响「假窗控清理器」的误杀判定；真·假窗控组（容器 div / 多控件 / 无文本）判定条件不变。
+- 验证：单位机热部署 5.4.49 后，音乐窗打开设置页，CDP 实测关闭按钮 `display:flex`、`opacity:1`、`pointer-events:auto`、位于 1205,50 44×44，截图可见 X，点击可回到主页面。
+
 ## 5.4.48（2026-12-15）
 
 用户工单：飞牛音乐底部控制栏**播放进度条拖不动**（鼠标移上去也不展开进度条）；用户明确要求「把底部控制栏改回默认比例和大小」。

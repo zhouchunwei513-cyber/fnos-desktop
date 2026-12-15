@@ -1,6 +1,6 @@
 {
   "name": "fnos-client",
-  "version": "5.3.8",
+  "version": "5.4.47",
   "description": "FNOS Desktop Client",
   "main": "main.js",
   "author": "FNOS",
@@ -49,6 +49,7 @@
       "shell-preload.js",
       "titlebar-inject.js",
       "titlebar-frost.js",
+      "wechat-bridge.js",
       "logger.js",
       "update-progress-preload.js",
       "update-progress.html",

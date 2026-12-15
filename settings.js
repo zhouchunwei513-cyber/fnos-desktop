@@ -281,11 +281,16 @@
   const rwTpl = (m = '', r = '') => {
     const row = document.createElement('div');
     row.className = 'rewrite-row';
+    const __m = escAttr(cleanUrlInput(m)), __r = escAttr(cleanUrlInput(r));
     row.innerHTML = `
-      <div class="input-wrap glass-input"><input class="rw-match" placeholder="内网端口或路径，例如 5667 或 /movie/" value="${escAttr(cleanUrlInput(m))}" spellcheck="false"/></div>
-      <div class="rewrite-arrow">→</div>
-      <div class="input-wrap glass-input"><input class="rw-replace" placeholder="外网完整地址，例如 https://nas.example.com:5667/" value="${escAttr(cleanUrlInput(r))}" spellcheck="false"/></div>
-      <button type="button" class="rewrite-del" title="删除">×</button>`;
+      <div class="rw-line1"><div class="input-wrap glass-input"><input class="rw-match" placeholder="内网端口或路径，例如 5667 或 /movie/ 或 http://192.168.1.10:5666" value="${__m}" title="${__m}" spellcheck="false"/></div></div>
+      <div class="rw-line2">
+        <div class="rewrite-arrow">→</div>
+        <div class="input-wrap glass-input"><input class="rw-replace" placeholder="外网完整地址，例如 https://nas.example.com:5667/" value="${__r}" title="${__r}" spellcheck="false"/></div>
+        <button type="button" class="rewrite-del" title="删除">×</button>
+      </div>`;
+    // 输入时同步 title，鼠标悬停即可看到完整地址（长 URL 不再只能看到尾巴）
+    row.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => { inp.title = inp.value; }));
     row.querySelector('.rewrite-del').addEventListener('click', () => row.remove());
     rwList.appendChild(row);
   };
@@ -299,6 +304,20 @@
       if (!m && !r) continue;
       if (!m || !r) { showError(rwError, '规则的左右两侧都要填'); return; }
       try { new URL(r); } catch { showError(rwError, `右侧不是有效的完整地址：${r}`); return; }
+      // v5.3.20：拦住「同一个主机同一端口只把 http 换成 https」这种必然打不通的规则 ——
+      // 一个 TCP 端口不可能既讲明文 HTTP 又讲 TLS（实测 NAS 5666 收 TLS 握手会回
+      // `wrong version number`，页面直接 ERR_TOO_MANY_REDIRECTS）。飞牛的 HTTPS 端口是 5667。
+      try {
+        if (/^https?:\/\//i.test(m)) {
+          const a = new URL(m), b = new URL(r);
+          const ap = a.port || (a.protocol === 'https:' ? '443' : '80');
+          const bp = b.port || (b.protocol === 'https:' ? '443' : '80');
+          if (a.protocol !== b.protocol && a.hostname.toLowerCase() === b.hostname.toLowerCase() && ap === bp) {
+            showError(rwError, `同一端口不可能同时提供 HTTP 与 HTTPS：${a.host} 的 ${ap} 端口只有一种协议。飞牛的 HTTPS 端口是 5667，请把右侧改成 https://${a.hostname}:5667/ 或换成外网域名。`);
+            return;
+          }
+        }
+      } catch (_) {}
       list.push({ match: m, replace: r });
     }
     rwSave.disabled = true; rwSave.textContent = '保 存 中';
@@ -334,6 +353,14 @@
     if (optHideBallLabel) optHideBallLabel.textContent = (optHideBall && optHideBall.checked) ? '已隐藏' : '已显示';
   };
   if (optHideBall) optHideBall.addEventListener('change', syncHideBallLabel);
+
+  // v5.3.45：关闭应用窗口时隐藏到托盘（全局开关）
+  const optHideAppOnClose = document.getElementById('opt-hide-app-on-close');
+  const optHideAppOnCloseLabel = document.getElementById('opt-hide-app-on-close-label');
+  const syncHideAppOnCloseLabel = () => {
+    if (optHideAppOnCloseLabel) optHideAppOnCloseLabel.textContent = (optHideAppOnClose && !optHideAppOnClose.checked) ? '已关闭（× 直接关闭窗口）' : '已开启（隐藏到托盘）';
+  };
+  if (optHideAppOnClose) optHideAppOnClose.addEventListener('change', syncHideAppOnCloseLabel);
 
   // v3.0.76（用户要求：删除深色模式，改成调透明度）——
   // 「透明界面」由开关改为百分比滑块：0% = 深色实底（原深色模式）、100% = 完全透明。
@@ -681,6 +708,7 @@
       if (!info) return;
       if (optTbAutoHide) { optTbAutoHide.checked = info.titleBarAutoHide === true; syncTbLabel(); }
       if (optHideBall) { optHideBall.checked = info.hideAccountBall === true; syncHideBallLabel(); }
+      if (optHideAppOnClose) { optHideAppOnClose.checked = info.hideAppOnClose !== false; syncHideAppOnCloseLabel(); }
       if (keepLoginToggle) keepLoginToggle.checked = info.keepLogin !== false;
       uiAlphaPct = (info.uiTransparentAlpha != null && Number.isFinite(Number(info.uiTransparentAlpha)))
         ? Math.max(0, Math.min(100, Math.round(Number(info.uiTransparentAlpha))))
@@ -737,6 +765,7 @@
           titleBarSolidAlpha: tbState.solidAlpha,
           titleBarDivider: !!tbState.divider,
           hideAccountBall: !!(optHideBall && optHideBall.checked),
+          hideAppOnClose: !!(optHideAppOnClose && optHideAppOnClose.checked),
           // v4.0.31（用户需求 2）：悬浮球外观落盘
           ballAppearanceMode: ballState.mode,
           ballMaterial: ballState.material,
@@ -911,6 +940,7 @@
 
   // --------- 直播与播放（v1.18.0：本地代理与外部播放器路径已移除） ---------
   const iptvBaseUrl = document.getElementById('iptv-baseurl');
+  const iptvPlayToken = document.getElementById('iptv-playtoken');
   const iptvLine = bindGlassSelect(document.querySelector('[data-select="iptv-line"]'));
   const iptvEpgUrl = document.getElementById('iptv-epgurl');
   const iptvCacheSeconds = document.getElementById('iptv-cacheseconds');
@@ -921,6 +951,7 @@
     try {
       const info = await fnosSettings.getSettings();
       if (iptvBaseUrl) iptvBaseUrl.value = info?.iptv?.iptvBaseUrl || '';
+      if (iptvPlayToken) iptvPlayToken.value = info?.iptv?.iptvPlayToken || '';
       if (iptvLine) iptvLine.value = info?.iptv?.iptvLine || 'inner';
       if (iptvEpgUrl) iptvEpgUrl.value = info?.iptv?.iptvEpgUrl || '';
       if (iptvCacheSeconds) iptvCacheSeconds.value = info?.iptv?.iptvCacheSeconds != null ? info.iptv.iptvCacheSeconds : 30;
@@ -938,6 +969,7 @@
         // v1.23.0：保存基地址、线路、EPG 地址、缓冲秒数
         await fnosSettings.iptvSetConfig({
           iptvBaseUrl: iptvBaseUrl ? iptvBaseUrl.value.trim() : '',
+          iptvPlayToken: iptvPlayToken ? iptvPlayToken.value.trim() : '',
           iptvLine: iptvLine ? iptvLine.value : 'inner',
           iptvEpgUrl: iptvEpgUrl ? iptvEpgUrl.value.trim() : '',
           iptvCacheSeconds: iptvCacheSeconds ? Number(iptvCacheSeconds.value) || 0 : 30,

@@ -32,6 +32,73 @@ module.exports = function injectTitleBar(ctx) {
     // 白区=iframe）。nodeIntegrationInSubFrames 开启后 preload 进每个 iframe：子帧只跑 chrome
     // 清理+主题归一，不注入标题栏。
     const __SUB = (window.top !== window);
+
+    // v5.4.44（用户工单 m03560：程序内打开的内嵌窗，靠近主程序窗口底部时「窗口上下抖动」）：
+    // 录屏逐帧判读——窗口外框（DWM）没变，是整个页面内容在 ±8~9px 之间反复上移/下移
+    //（顶边与底边同向移动，位移量 8/9px），即文档级滚动在震荡：body 被注入
+    // translateY(bar) + height:calc(100vh - bar) 后内容比视口多出几像素，页面里的
+    // focus/scrollIntoView 与浏览器回弹互相拉扯，就变成看得见的上下抖动。
+    // 处理原则：不误伤正常滚动——只有检测到「同一位置来回震荡」（≥6 次事件、distinct ≤3、
+    // 幅度 2~60px、方向反转 ≥2 次、全部发生在 900ms 内）才锁死文档滚动；真实滚动越界
+    //（|y| > 200）自动解锁。命中记 appwin.scrolllock44。
+    const __scrollGuard44 = () => {
+      try {
+        const se = document.scrollingElement || document.documentElement;
+        if (!se) return;
+        let hist = [];
+        let locked = false;
+        let lockEl = null;
+        const __y44 = () => { try { return Math.round(Number(se.scrollTop) || 0); } catch (_) { return 0; } };
+        const __unlock44 = () => {
+          try {
+            locked = false;
+            if (lockEl && lockEl.parentNode) lockEl.parentNode.removeChild(lockEl);
+            lockEl = null;
+          } catch (_) {}
+        };
+        const __lock44 = (ys) => {
+          if (locked) return;
+          locked = true;
+          try {
+            se.scrollTop = 0;
+            const st = document.createElement('style');
+            st.id = 'fnos-scroll-lock44';
+            st.textContent = 'html,body{overflow:hidden !important;overscroll-behavior:none !important;}';
+            (document.head || document.documentElement).appendChild(st);
+            lockEl = st;
+          } catch (_) {}
+          try { ipcRenderer.send('fnos:media-log', { stage: 'appwin.scrolllock44', ys: ys.slice(0, 12), href: String(location.href || '').slice(0, 100) }); } catch (_) {}
+        };
+        const onScroll44 = () => {
+          try {
+            const y = __y44();
+            if (Math.abs(y) > 200) { if (locked) __unlock44(); hist = []; return; }
+            const t = Date.now();
+            hist.push([t, y]);
+            while (hist.length && t - hist[0][0] > 900) hist.shift();
+            if (locked) { try { se.scrollTop = 0; } catch (_) {} return; }
+            if (hist.length < 6) return;
+            const ys = hist.map((h) => h[1]);
+            const distinct = [];
+            for (const v of ys) { if (distinct.indexOf(v) < 0) distinct.push(v); }
+            if (distinct.length > 3) return;
+            const mn = Math.min.apply(null, ys);
+            const mx = Math.max.apply(null, ys);
+            if (mx - mn < 2 || mx - mn > 60) return;
+            let rev = 0;
+            let lastDir = 0;
+            for (let i = 1; i < ys.length; i++) {
+              const d = ys[i] > ys[i - 1] ? 1 : (ys[i] < ys[i - 1] ? -1 : 0);
+              if (d && lastDir && d !== lastDir) rev++;
+              if (d) lastDir = d;
+            }
+            if (rev >= 2) __lock44(ys);
+          } catch (_) {}
+        };
+        window.addEventListener('scroll', onScroll44, { passive: true, capture: true });
+      } catch (_) {}
+    };
+    try { if (!__SUB) __scrollGuard44(); } catch (_) {}
     // v2.15.3：macOS 用 titleBarStyle:hiddenInset（原生红绿灯内嵌），本标题栏只画 ☰菜单+拖动，
     // 不画 —□✕（最小化/最大化/关闭交给原生红绿灯）；Windows 保持自绘 —□✕。
     // v2.15.4：isMac 双通道判定——preload 上下文 process.platform 可用，但个别内嵌窗注入点
@@ -252,6 +319,195 @@ module.exports = function injectTitleBar(ctx) {
         })();
       };
       setTimeout(__chromeGo, 0);
+    } catch (_) {}
+
+    // ---------------- v5.4.32：/appview 容器页「与程序内打开完全一致」（用户工单） ----------------
+    // 用户原话：「除了标题栏外我要求快捷方式打开的页面和程序内打开的页面一致，要和程序内打开一样」。
+    // 两条路径实测差异（CDP + 用户截图）：
+    //   A 程序内打开：飞牛桌面里点图标 → 桌面内 app-window 组件，只有应用自己那一层；
+    //   B 快捷方式打开：独立窗载 /appview?anchor=<id> → 复用首页 SPA 外壳，多出：
+    //     ① 页脚「本站总访问量: N」——首页 HTML 引了访客统计 busuanzi
+    //        （https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js），它在 #LoginFooter
+    //        里**异步**渲染，程序内打开不渲染这层壳；
+    //     ② 内容区不铺满——容器页应用窗自带 app-layout--header（已被本文件 v4.0.35 段 display:none），
+    //        但 fnOS 的 app-layout--body-active 仍按 h-[calc(100%-44px)] 排 → 内容底部空出 44px
+    //        露出壳底色/桌面；窗口本身 transparent:true，未绘制区还会透出桌面壁纸/图标/dock；
+    //     ③ 桌面壳残留：左下/右侧头像浮钮（#fnos-account-switcher）、壁纸层、图标网格、dock。
+    // 做法（**只**作用于 --fnos-app-window 顶层窗 + appview 路径；主窗飞牛桌面完全不动）：
+    //   A. CSS（对异步插入的节点同样生效）：页脚/busuanzi/账号浮钮不显示；应用窗与 body-active
+    //      撑满可视区（body 已被本文件下移 34px，故 inset:0 == top:标题栏高度 + 高度扣掉标题栏）；
+    //      html/body 给不透明深色兜底，彻底消除透明区（圆角/标题栏顶部仍是窗口设计，不动）。
+    //   B. JS 补扫（MutationObserver + 定时，覆盖 busuanzi 的异步渲染与 SPA 重渲染）：
+    //      按 id/class/文本三路兜底移除页脚；把「铺满视口、在应用窗之后、z 不高于应用窗」的壳层
+    //      （壁纸/图标网格/dock/头像浮钮）隐藏，弹窗/浮层（portal/modal/dialog/toast）一律豁免。
+    //   C. 埋点：fnos:media-log stage=appview.parity，逐项留痕便于回查。
+    try {
+      const __parityGo = function () {
+        try {
+          if (__SUB) return;                                                   // 只在顶层窗
+          const __argvP = (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv : [];
+          if (__argvP.indexOf('--fnos-app-window') < 0) return;                // 主窗/设置窗/直播窗不进来
+          const __logP = (o) => { try { ipcRenderer.send('fnos:media-log', Object.assign({ stage: 'appview.parity' }, o)); } catch (_) {} };
+          const __isAvPath = () => /\/appview(\/|\?|$)/i.test(String(location.pathname || '') + String(location.search || ''));
+          // appview 容器页判定：路径 /appview，或已渲染出容器页特征（应用窗 + 首页壳）
+          const __isAvShell = () => __isAvPath()
+            || !!document.querySelector('[class*="app-layout--window"]')
+            || !!document.getElementById('LoginFooter');
+          if (!__isAvShell()) return;
+
+          const __CSSP = [
+            // ① 访客统计页脚（含 busuanzi 异步渲染的一切节点）
+            '#LoginFooter,#busuanzi_container_site_pv,#busuanzi_container_site_uv,'
+              + '[id^="busuanzi"],[class^="busuanzi"],[class*=" busuanzi"],'
+              + 'iframe[src*="busuanzi"],img[src*="busuanzi"],script[src*="busuanzi"]'
+              + '{display:none !important;visibility:hidden !important;opacity:0 !important;'
+              + 'height:0 !important;width:0 !important;min-height:0 !important;margin:0 !important;'
+              + 'padding:0 !important;pointer-events:none !important;}',
+            // ② 桌面壳件：账号浮钮
+            '#fnos-account-switcher{display:none !important;}',
+            // ③ 铺满：header 已被 display:none，body-active 仍扣 44px → 补满（内容区与程序内一致）
+            'html>body [class*="app-layout--body-active"]{height:100% !important;min-height:0 !important;}',
+            'html>body [class*="app-layout--window"]{position:absolute !important;left:0 !important;top:0 !important;'
+              + 'right:0 !important;bottom:0 !important;width:100% !important;height:100% !important;'
+              + 'max-width:none !important;max-height:none !important;}',
+            // ④ 不透明底：窗口是 transparent:true，页面不画底色就会透出桌面。
+            // v5.4.34（工单验收实测，见 work/ou-fill-report.md）：
+            //   a) html 用 html:root:root 提权——本文件 __padStyle 的 __gifBg 写的是
+            //      html{background-color:transparent !important}（同特异性、后注入会赢），
+            //      不提权会出现「同一个应用，有的窗 html 是实色、有的窗是透明」的不一致；
+            //   b) **只铺标题栏以下那块视口**，不能整屏刷实色。A/B 实测（同一 docker 窗，
+            //      CDP 注入前后各截一帧）：整屏 #14121b 会让 24% 的标题栏像素变暗（max Δ130），
+            //      等于把自绘栏的磨砂/皮肤透壁纸效果刷掉；改成从 --fnos-bar-h 起铺，标题栏条原样保留。
+            //   c) 用「渐变当背景图」而不是 background-color 着色：background-color 覆盖整屏（含标题栏条），
+            //      而 background-image 才能用 background-position/size 精确裁到 bar 以下；
+            //   d) 这张背景图同时顶替 __gifBg 的透明 GIF 作用——html 只要 background-image 非 none，
+            //      body 的背景就不会按 CSS 规范传播到 canvas（否则 body 的蓝灰渐变会连标题栏条一起铺满，
+            //      磨砂又变实色）。
+            'html:root:root{background-color:transparent !important;'
+              + 'background-image:linear-gradient(#14121b,#14121b) !important;'
+              + 'background-repeat:no-repeat !important;'
+              + 'background-position:0 calc(var(--fnos-bar-h, 34px) / var(--fnos-f, 1)) !important;'
+              + 'background-size:100% calc(100% - var(--fnos-bar-h, 34px) / var(--fnos-f, 1)) !important;}',
+            // 全屏（body 不再下移 34px、标题栏条让出）时兜底铺满整屏
+            'html[data-fnos-fs="1"]:root:root{background-position:0 0 !important;background-size:100% 100% !important;}',
+            'html:root:root>body{background-color:#14121b !important;}',
+            // 兜底垫层：万一某页把 body 背景写成半透明/透明，这层不透明底仍在（z=-1，画在 body 背景之后）
+            'html>body::before{content:"";position:fixed;left:0;top:0;right:0;bottom:0;'
+              + 'background-color:#14121b;z-index:-1;pointer-events:none;}'
+          ].join('');
+          const __mkCssP = () => {
+            try {
+              if (document.getElementById('fnos-appview-parity')) return;
+              const st = document.createElement('style');
+              st.id = 'fnos-appview-parity';
+              st.textContent = __CSSP;
+              (document.head || document.documentElement).appendChild(st);
+            } catch (_) {}
+          };
+          __mkCssP();
+
+          const __killed = [];
+          const __markP = (el, why) => {
+            try {
+              if (!el || __killed.indexOf(el) >= 0) return;
+              __killed.push(el);
+              el.style.setProperty('display', 'none', 'important');
+              const r = el.getBoundingClientRect();
+              __logP({ kind: 'hide', why: why, tag: String(el.tagName || '').slice(0, 12),
+                id: String(el.id || '').slice(0, 40),
+                cls: String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '').slice(0, 70),
+                rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+            } catch (_) {}
+          };
+          const __isOursP = (el) => !!(el && el.closest && el.closest('#fnos-titlebar, #fnos-titlebar-hotzone, [data-fnos-tb], [id^="fnos-tb-"], #fnos-appview-parity'));
+          // 浮层豁免：弹窗/下拉/气泡/遮罩一律不动（它们的容器常是铺满视口的 absolute）
+          const __isOverlayP = (el) => {
+            try {
+              const s = (String(el.id || '') + ' ' + String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '')).toLowerCase();
+              if (/portal|modal|dialog|mask|toast|tooltip|popover|dropdown|notification|message/.test(s)) return true;
+              if (el.getAttribute && (el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true')) return true;
+              if (el.querySelector && el.querySelector('[role="dialog"],.semi-portal,.semi-modal,.semi-toast')) return true;
+            } catch (_) {}
+            return false;
+          };
+          const __sweep = () => {
+            try {
+              __mkCssP();   // SPA 重建 head 时补回
+              // ── 页脚 / 访客统计：id/class 直杀 + 顶层壳层文本兜底 ──
+              ['LoginFooter'].forEach((id) => { const e = document.getElementById(id); if (e) __markP(e, 'footer-id'); });
+              const __pvNodes = document.querySelectorAll('[id*="busuanzi"],[class*="busuanzi"],[id*="LoginFooter"]');
+              for (let i = 0; i < __pvNodes.length; i++) __markP(__pvNodes[i], 'busuanzi');
+              const __tops = [document.body].concat(Array.from(document.body ? document.body.children : []));
+              for (let i = 0; i < __tops.length; i++) {
+                const e = __tops[i];
+                if (!e || e === document.body || /^(SCRIPT|STYLE|LINK|META|NOSCRIPT)$/i.test(String(e.tagName || ''))) continue;
+                if (__isOursP(e)) continue;
+                const t = String(e.textContent || '').trim();
+                // 只认「短文本 + 含访问量字样」的壳层，避免误杀应用正文
+                if (t.length > 0 && t.length <= 40 && /本站总访问量|总访问量|今日访问量|site_pv/i.test(t)) __markP(e, 'footer-text');
+              }
+              // ── 桌面壳层（壁纸/图标网格/dock）：铺满视口且位于应用窗之后的层 ──
+              const __winsP = Array.from(document.querySelectorAll('[class*="app-layout--window"]')).filter((el) => {
+                const r = el.getBoundingClientRect();
+                return r.width > 40 && r.height > 40 && getComputedStyle(el).display !== 'none';
+              });
+              if (!__winsP.length) return;
+              const __area = (el) => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+              const __w = __winsP.sort((a, b) => __area(b) - __area(a))[0];
+              const __wz = (() => { const z = getComputedStyle(__w).zIndex; return z === 'auto' ? 0 : (Number(z) || 0); })();
+              const __vw = window.innerWidth, __vh = window.innerHeight;
+              // 收集「从应用窗往上走到 body」沿途每一层的兄弟节点 = 容器页里所有壳层
+              const __layers = [];
+              let __n = __w;
+              for (let __guard = 0; __guard < 12 && __n && __n !== document.body; __guard++) {
+                const __p = __n.parentElement;
+                if (!__p) break;
+                const __kids = Array.from(__p.children);
+                for (let i = 0; i < __kids.length; i++) if (__kids[i] !== __n) __layers.push(__kids[i]);
+                __n = __p;
+              }
+              for (let i = 0; i < __layers.length; i++) {
+                const el = __layers[i];
+                try {
+                  if (!el || el === __w || __killed.indexOf(el) >= 0) continue;
+                  if (el.contains(__w) || __w.contains(el)) continue;
+                  if (__isOursP(el) || __isOverlayP(el)) continue;
+                  if (/^(SCRIPT|STYLE|LINK|META|TEMPLATE|NOSCRIPT)$/i.test(String(el.tagName || ''))) continue;
+                  const cs = getComputedStyle(el);
+                  if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < __vw * 0.5 || r.height < __vh * 0.4) continue;      // 只清"铺满"的层
+                  const z = cs.zIndex === 'auto' ? 0 : (Number(cs.zIndex) || 0);
+                  if (z > __wz) continue;                                          // 应用窗之上的浮层不动
+                  __markP(el, 'shell-layer');
+                } catch (_) {}
+              }
+            } catch (_) {}
+          };
+          __sweep();
+          [120, 400, 900, 1600, 2600, 4000, 6000, 9000].forEach((ms) => setTimeout(__sweep, ms));
+          try {
+            let __busy = false;
+            const mo = new MutationObserver(() => {
+              try { if (!__busy) { __busy = true; setTimeout(() => { __busy = false; __sweep(); }, 250); } } catch (_) {}
+            });
+            mo.observe(document.documentElement, { childList: true, subtree: true });
+            // 长轮询兜底：busuanzi 的 XHR 回来才插文本，SPA 路由切换也会重挂壳层
+            let __ticks = 0;
+            const __iv = setInterval(() => { __ticks++; try { __sweep(); } catch (_) {} if (__ticks >= 30) clearInterval(__iv); }, 2000);
+          } catch (_) {}
+          setTimeout(() => {
+            try {
+              __logP({ kind: 'state', hidden: __killed.length,
+                footer: !!document.getElementById('LoginFooter'),
+                wins: Array.from(document.querySelectorAll('[class*="app-layout--window"]')).length,
+                bodyActive: (() => { const e = document.querySelector('[class*="app-layout--body-active"]'); return e ? Math.round(e.getBoundingClientRect().height) : null; })(),
+                view: [window.innerWidth, window.innerHeight], href: String(location.href || '').slice(0, 120) });
+            } catch (_) {}
+          }, 7000);
+        } catch (_) {}
+      };
+      setTimeout(__parityGo, 0);
     } catch (_) {}
 
     // v2.2.4：查询主进程——XTE 等自带标题栏的应用跳过自定义标题栏注入，
@@ -587,6 +843,32 @@ module.exports = function injectTitleBar(ctx) {
     } catch (_) { return null; }
   }
 
+  // v5.3.47：YouTube / Google 这类页面带 `require-trusted-types-for 'script'` 的 CSP，
+  // 直接给 innerHTML 赋值（哪怕赋空串）都会抛 "This document requires 'TrustedHTML' assignment"，
+  // 结果标题栏 build() 在「☰ 图标」那一步就中断 —— 表现为窗口没有标题栏、四角变直角、也没法拖。
+  // 这里统一走安全写入：优先建 Trusted Types 策略，其次 DOMParser 造节点，最后才退回裸 innerHTML。
+  let __ttPolicy = null;
+  try {
+    if (typeof window !== 'undefined' && window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+      try { __ttPolicy = window.trustedTypes.createPolicy('fnos-tb-html', { createHTML: function (h) { return h; } }); } catch (_) { __ttPolicy = null; }
+    }
+  } catch (_) { __ttPolicy = null; }
+  function __setHTML(el, html) {
+    if (!el) return false;
+    const str = String(html == null ? '' : html);
+    try { if (__ttPolicy) { el.innerHTML = __ttPolicy.createHTML(str); return true; } } catch (_) {}
+    try {
+      const doc = new DOMParser().parseFromString('<div id="__fnos_tb_tmp">' + str + '</div>', 'text/html');
+      const src = doc.getElementById('__fnos_tb_tmp');
+      if (src) { while (src.firstChild) el.appendChild(document.importNode(src.firstChild, true)); return true; }
+    } catch (_) {}
+    try { el.innerHTML = str; return true; } catch (_) {}
+    return false;
+  }
+  function __emptyEl(el) {
+    if (!el) return;
+    try { while (el.firstChild) el.removeChild(el.firstChild); } catch (_) {}
+  }
   function __setCss(el, css) {
     try {
       if (!el || !css) return false;
@@ -668,7 +950,8 @@ module.exports = function injectTitleBar(ctx) {
         // v4.0.101（用户工单：appview/应用窗标题栏有 blob 却不渲染）：
         // 实测图层 backgroundImage 是 blob:…、尺寸/display 都对，屏幕却是灰的；而同一皮肤在别的窗口正常。
         // 说明是「复用了已失效的 blob URL」。静态底图（bg_alpha.*）一律不走缓存，每次重建 blob。
-        const __noCache = /bg_alpha|bg\.(png|jpg|jpeg|webp|gif)$/i.test(String(src || ''));
+        const __posterRe = /^(bg_alpha|bg-poster|poster)[\w.-]*\.(png|webp|gif|jpe?g)$/i;
+        const __noCache = __posterRe.test(String(src || '')) || /bg\.(png|jpg|jpeg|webp|gif)$/i.test(String(src || ''));
         if (__hit && !__noCache) return __hit;
         const __t0 = Date.now();
         const buf = __fs.readFileSync(p);
@@ -719,7 +1002,10 @@ module.exports = function injectTitleBar(ctx) {
             const zoom = containScale > 0 ? Math.round((coverScale / containScale) * 100) / 100 : 0;
             // 极端比例（方图塞进长条）：cover 只能露出中间一条 → 用「模糊铺底 + 居中完整图」两层，
             // 既不留白、又保证底图内容（文字）完整可见。
-            const extreme = (wantFit !== 'cover' && wantFit !== 'contain' && zoom > __TB_BG_MAX_ZOOM);
+            // v5.3.17（皮肤交接文档 P1-1）：原来只看 zoom，会把「浏览器不知道内在尺寸、按 300x150 猜」
+            // 的条带图（SVG 缺 width/height 时 zoom=18.8）误判成方图塞长条 → 缩成中线一小截。
+            // 现在补一条：素材本身宽高比 ≥ 4:1 的条带类永不降级（2048x2048 方图照旧降级，v5.1.4 工单 10 不回归）。
+            const extreme = (wantFit !== 'cover' && wantFit !== 'contain' && zoom > __TB_BG_MAX_ZOOM && (iw / ih) < 4);
             let mode = 'cover', size = 'cover';
             if (wantFit === 'contain') { mode = 'contain.manifest'; size = 'contain'; }
             else if (extreme) { mode = 'fill+contain'; size = 'cover'; }
@@ -884,6 +1170,9 @@ module.exports = function injectTitleBar(ctx) {
     function __fixBarRadius(bar) {
       try {
         if (!bar) return;
+        // v5.4.16（用户工单：YouTube 窗的标题栏四角/高度要与偏好设置一致）——
+        // 取消「YouTube 一律方角 + 强制 56px」的特判：YouTube 窗改回与其它应用窗同一条
+        // 通用链路，高度取皮肤 titlebar.height、圆角取【标题栏四角】(TB.barCorner)。
         // v3.0.70：标题栏四角直角 = 0px；圆角保持原 10px（数值不变）
         // v3.0.74：新增 half（半圆角）= 上方左右两角 10px 圆角 + 下方左右两角直角
         //   border-radius / inset() 的四值顺序统一是 左上 右上 右下 左下
@@ -948,10 +1237,12 @@ module.exports = function injectTitleBar(ctx) {
       try {
         if (!__skinCanDecodeVideo() || !__skinLastBar) return;
         const b = __skinLastBar;
-        if (!b.__skinDeferredVideo) return;
-        try { b.__skinSig = ''; } catch (_) {}   // 清签名 → 强制重建为真正的 <video>
+        const __hasImg = !!b.__skinDeferredImg;
+        if (!b.__skinDeferredVideo && !__hasImg) return;
+        try { b.__skinSig = ''; } catch (_) {}   // 清签名 → 强制重建为真正的 <video> / 背景图
+        try { b.__skinDeferredImg = false; } catch (_) {}
         setTimeout(function () { try { __applySkinLayers(b); } catch (_) {} }, 260);
-        __tbLog('skin.video.resume', { by: String(why || '') });
+        __tbLog('skin.video.resume', { by: String(why || ''), img: __hasImg });
       } catch (_) {}
     }
     try {
@@ -959,10 +1250,24 @@ module.exports = function injectTitleBar(ctx) {
       window.addEventListener('focus', function () { __skinResumeVideo('focus'); });
     } catch (_) {}
 
+    // v5.3.17（皮肤交接文档 P1-2）：兜底图文件名此前在 16 处写死 'bg_alpha.webp'，
+    // manifest.background.poster 客户端根本不读 → 作者无法改名、无法区分静态/动画兜底。
+    // 现在统一走这里：manifest 声明了 poster 就用它（只允许同目录文件名，禁子目录与路径穿越），
+    // 老皮肤包（没有 poster）回落 bg_alpha.webp，行为不变。
+    function __skinPosterName() {
+      try {
+        const b = __skinState && __skinState.skin && __skinState.skin.titlebar && __skinState.skin.titlebar.background;
+        const p = b && typeof b.poster === 'string' ? b.poster.trim() : '';
+        if (p && !/[\\/]/.test(p) && p !== '.' && p !== '..' && p.indexOf('..') < 0) return p;
+      } catch (_) {}
+      return 'bg_alpha.webp';
+    }
+
     function __applySkinLayers(bar) {
       try {
         if (!bar) return false;
         __skinLastBar = bar;
+        try { bar.__skinDeferredImg = false; } catch (_) {}
         __pruneSkinAssets();
         // v3.0.38（用户反馈：加载皮肤后标题栏四角变直角）—— bgLayer/shapeLayer 的
         // border-radius:inherit 在 CSP 页面走 CSSOM setProperty 时偶发不继承（computed 成 0），
@@ -1019,8 +1324,8 @@ module.exports = function injectTitleBar(ctx) {
           }
           if (__ok) return !!bar.__skinHasBg;
         }
-        if (bgLayer) { bgLayer.style.display = 'none'; bgLayer.style.backgroundImage = 'none'; bgLayer.style.backgroundColor = 'transparent'; bgLayer.innerHTML = ''; }
-        if (shapeLayer) { shapeLayer.style.display = 'none'; shapeLayer.style.backgroundImage = 'none'; shapeLayer.innerHTML = ''; }
+        if (bgLayer) { bgLayer.style.display = 'none'; bgLayer.style.backgroundImage = 'none'; bgLayer.style.backgroundColor = 'transparent'; __emptyEl(bgLayer); }
+        if (shapeLayer) { shapeLayer.style.display = 'none'; shapeLayer.style.backgroundImage = 'none'; __emptyEl(shapeLayer); }
         let hasBg = false;
         if (bg && bg.type && bg.type !== 'none') {
           // v4.0.100（用户实测：应用窗里视频皮肤永远画不出首帧，静态图却正常）：
@@ -1031,7 +1336,7 @@ module.exports = function injectTitleBar(ctx) {
             && (process.argv.indexOf('--fnos-app-window') >= 0 || process.argv.indexOf('--fnos-embed-style') >= 0)); } catch (_) {}
           if (__appWinStatic) {
             try {
-              const __sp = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+              const __sp = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
               if (__sp && bgLayer) {
                 bgLayer.style.backgroundImage = 'url(\'' + __sp + '\')';
                 bgLayer.style.backgroundSize = 'cover';
@@ -1040,8 +1345,8 @@ module.exports = function injectTitleBar(ctx) {
                 bgLayer.style.backgroundColor = 'transparent';
                 bgLayer.style.display = 'block';
                 hasBg = true;
-                __tbLog('skin.appwin.static', { to: 'bg_alpha.webp' });
-                bg = { type: 'image', src: 'bg_alpha.webp' };
+                __tbLog('skin.appwin.static', { to: __skinPosterName() });
+                bg = { type: 'image', src: __skinPosterName() };
               }
             } catch (_) {}
           }
@@ -1068,11 +1373,11 @@ module.exports = function injectTitleBar(ctx) {
                       bgLayer.style.backgroundSize = 'cover';
                       bgLayer.style.backgroundPosition = 'center';
                       bgLayer.style.backgroundColor = 'transparent';
-                      __tbLog('skin.static.retry-ok', { to: 'bg_alpha.webp' });
+                      __tbLog('skin.static.retry-ok', { to: __skinPosterName() });
                       return true;
                     } catch (_) { return false; }
                   };
-                  const __fb0 = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+                  const __fb0 = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
                   if (!__fb0) {
                     // v4.0.97（根因）：v4.0.96 只轮询 __skinState，但该值在 appview 窗里永远是空——
                     // 真正需要的是「重新用 sendSync 拉一次设置并重画」。__skinReloadSoon() 正是这套逻辑。
@@ -1082,7 +1387,7 @@ module.exports = function injectTitleBar(ctx) {
                       try {
                         __tries++;
                         const d2 = String((__skinState && __skinState.skinDir) || '');
-                        const f2 = d2 ? __loadSkinAsset(d2, 'bg_alpha.webp') : '';
+                        const f2 = d2 ? __loadSkinAsset(d2, __skinPosterName()) : '';
                         if (f2 && __applyStatic(f2)) { clearInterval(__tik); return; }
                         if (__tries >= 13) clearInterval(__tik);
                       } catch (_) { try { clearInterval(__tik); } catch (_) {} }
@@ -1093,7 +1398,7 @@ module.exports = function injectTitleBar(ctx) {
                     bgLayer.style.backgroundSize = 'cover';
                     bgLayer.style.backgroundPosition = 'center';
                     bgLayer.style.backgroundColor = 'transparent';
-                    __tbLog('skin.defer.static', { to: 'bg_alpha.webp' });
+                    __tbLog('skin.defer.static', { to: __skinPosterName() });
                   } else {
                     bgLayer.style.backgroundColor = 'rgba(12,16,30,.94)';
                   }
@@ -1122,7 +1427,7 @@ module.exports = function injectTitleBar(ctx) {
                     // （code4 MEDIA_ERR_SRC_NOT_SUPPORTED），旧代码只记日志 → 标题栏变透明条。
                     // 皮肤 manifest 里自带静态图 bg_alpha.webp（同一画面），这里退化成静态图兜底。
                     try {
-                      const __fb = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+                      const __fb = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
                       if (__fb) {
                         bgLayer.style.backgroundImage = 'url(\'' + __fb + '\')';
                         bgLayer.style.backgroundSize = 'cover';
@@ -1130,7 +1435,7 @@ module.exports = function injectTitleBar(ctx) {
                         bgLayer.style.backgroundRepeat = 'no-repeat';
                         bgLayer.style.backgroundColor = 'transparent';
                         try { v.remove(); } catch (_) {}
-                        __tbLog('skin.video.fallback', { to: 'bg_alpha.webp', win: !!bgLayer });
+                        __tbLog('skin.video.fallback', { to: __skinPosterName(), win: !!bgLayer });
                       }
                     } catch (_) {}
                   } catch (_) {}
@@ -1152,7 +1457,7 @@ module.exports = function injectTitleBar(ctx) {
                   try {
                     if (!v.isConnected) return;
                     if (v.readyState >= 2) return;
-                    const __wfb = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+                    const __wfb = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
                     if (!__wfb) return;
                     bgLayer.style.backgroundImage = 'url(\'' + __wfb + '\')';
                     bgLayer.style.backgroundSize = 'cover';
@@ -1161,7 +1466,7 @@ module.exports = function injectTitleBar(ctx) {
                     bgLayer.style.backgroundColor = 'transparent';
                     const __rs = v.readyState;
                     try { v.remove(); } catch (_) {}
-                    __tbLog('skin.video.watchdog', { rs: __rs, to: 'bg_alpha.webp' });
+                    __tbLog('skin.video.watchdog', { rs: __rs, to: __skinPosterName() });
                   } catch (_) {}
                 }, 1500);
               } catch (_) {}
@@ -1179,12 +1484,27 @@ module.exports = function injectTitleBar(ctx) {
               } // v4.0.31：闭合 __skinCanDecodeVideo() 的 else
             }
           } else if ((bg.type === 'image' || bg.type === 'gif') && bg.src) {
+            // v5.3.17（交接文档 P2-2）：image/gif 分支此前没有可见性门控 —— 一次换肤会让几十个
+            // 最小化/后台窗口各读一张 700~900KB 的动画 WebP（base64 后再解码），主线程排队。
+            // 后台窗口只铺底色，窗口可见后由 __skinResumeVideo() 清签名触发整轮重建。
+            const __imgVisible = (function () { try { return !document.hidden && String(document.visibilityState || '') !== 'hidden'; } catch (_) { return true; } })();
+            if (!__imgVisible) {
+              try { bar.__skinDeferredImg = true; } catch (_) {}
+              try { if (bgLayer) { bgLayer.style.backgroundColor = 'rgba(12,16,30,.94)'; bgLayer.style.display = 'block'; } } catch (_) {}
+              hasBg = true;
+              try { __tbLog('skin.img.defer', { src: String(bg.src).slice(-28) }); } catch (_) {}
+            } else {
             const url = __loadSkinAsset(__skinState.skinDir, bg.src);
             if (url && bgLayer) {
               // v5.1.4（工单 10）：皮肤可显式声明 background.fit = cover|contain；缺省走智能缩放上限
-              try { bgLayer.__tbBgFitMode = (bg.fit === 'contain' || bg.fit === 'cover') ? bg.fit : ''; } catch (_) {}
+              // v5.3.17（交接文档 P1-1 契约对齐）：皮肤包规范里同名字段叫 background.size，老代码只读 bg.fit
+              // → 声明了 size:'contain' 的包被当缺省处理。两个都认，fit 优先。
+              try {
+                const __declaredFit = String(bg.fit || bg.size || '').toLowerCase();
+                bgLayer.__tbBgFitMode = (__declaredFit === 'contain' || __declaredFit === 'cover') ? __declaredFit : '';
+              } catch (_) {}
               bgLayer.style.backgroundImage = 'url("' + url + '")';
-              bgLayer.style.backgroundSize = bg.size || 'cover';
+              bgLayer.style.backgroundSize = (bg.fit || bg.size || 'cover');
               bgLayer.style.backgroundPosition = bg.position || 'center';
               bgLayer.style.backgroundRepeat = bg.repeat || 'no-repeat';
               // v3.0.28（问题1 日志加强）：CSS 背景图不会抛错，用 Image 探针确认能否解码
@@ -1196,6 +1516,7 @@ module.exports = function injectTitleBar(ctx) {
               } catch (_) {}
               bgLayer.style.display = 'block';
               hasBg = true;
+            }
             }
           } else if (bg.type === 'color') {
             if (bgLayer) { bgLayer.style.backgroundColor = bg.color || '#3B82F6'; bgLayer.style.display = 'block'; hasBg = true; }
@@ -1215,7 +1536,7 @@ module.exports = function injectTitleBar(ctx) {
             //   缺省 = 按素材宽高比自适应（>= 8 走 fill，否则 ends）
             const __fill = function () {
               try {
-                shapeLayer.innerHTML = '';
+                __emptyEl(shapeLayer);
                 shapeLayer.style.backgroundImage = 'url("' + url + '")';
                 shapeLayer.style.backgroundSize = shape.stretch === false ? (shape.size || 'auto') : '100% 100%';
                 shapeLayer.style.backgroundPosition = shape.position || 'center';
@@ -1224,7 +1545,7 @@ module.exports = function injectTitleBar(ctx) {
             };
             const __ends = function () {
               try {
-                shapeLayer.innerHTML = '';
+                __emptyEl(shapeLayer);
                 shapeLayer.style.backgroundImage = 'none';
                 const mk = function (isRight) {
                   const im = document.createElement('img');
@@ -1266,7 +1587,7 @@ module.exports = function injectTitleBar(ctx) {
           if (bgLayer && bgLayer.isConnected && !bgLayer.querySelector('video')) {
             const __hasImg98 = !!(bgLayer.style.backgroundImage && bgLayer.style.backgroundImage !== 'none');
             if (!__hasImg98 && __skinState && __skinState.skinDir) {
-              const __u98 = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+              const __u98 = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
               if (__u98) {
                 bgLayer.style.backgroundImage = 'url(\'' + __u98 + '\')';
                 bgLayer.style.backgroundSize = 'cover';
@@ -1274,7 +1595,7 @@ module.exports = function injectTitleBar(ctx) {
                 bgLayer.style.backgroundRepeat = 'no-repeat';
                 bgLayer.style.backgroundColor = 'transparent';
                 bgLayer.style.display = 'block';
-                __tbLog('skin.static.enforce', { to: 'bg_alpha.webp', w: bgLayer.offsetWidth, h: bgLayer.offsetHeight });
+                __tbLog('skin.static.enforce', { to: __skinPosterName(), w: bgLayer.offsetWidth, h: bgLayer.offsetHeight });
               }
             }
           }
@@ -1394,6 +1715,105 @@ module.exports = function injectTitleBar(ctx) {
     // 窗口四角「直角」用一条更高优先级的规则，把下面各窗口分支写的 20px 圆角 clip-path 整段覆盖掉
     // （设置窗 / 第三方应用窗(xapp) / 应用窗 / 认证页 / 主窗口 五处裁剪一次覆盖）；
     // 「圆角」时规则内容清空，恢复原样——20px 数值与原有裁剪逻辑一字未改。
+    // v5.4.17（用户工单：YouTube 窗的标题栏四角/高度、窗口四角要与偏好设置一致，两处黑色直角要消失）——
+    // 根元素上做 clip/mask 会让这页的合成层整页不绘制（= 黑屏，见 __applyWinCornerStyle 的 A/B 记录），
+    // 所以换一条路：让页面四角真的「没有像素」——把所有背景层设成透明，
+    // 再用一块带 border-radius 的固定底板 #fnos-yt-backdrop 画圆角矩形。
+    // 顶角取【标题栏四角】（视觉上上沿就是标题栏），底角取【窗口四角】，与偏好设置完全对应。
+    function __ytBackdropApply() {
+      if (window.__fnosYtApplying) return;
+      window.__fnosYtApplying = true;
+      try {
+        const __host = String((typeof location !== 'undefined' && location.hostname) || '');
+        if (!/(^|\.)youtube\.com$/i.test(__host)) return;
+        const __de = document.documentElement;
+        if (!__de || !document.body) return;
+        // 原始底色只取一次：之后页面一直被我们改成透明，再取就取不到了
+        if (!window.__fnosYtBaseBg) {
+          let __bg = '';
+          try { __bg = getComputedStyle(__de).backgroundColor || ''; } catch (_e0) {}
+          if (!__bg || /^(transparent|rgba\(0, 0, 0, 0\))$/.test(String(__bg).trim())) {
+            try { __bg = getComputedStyle(document.body).backgroundColor || ''; } catch (_e1) {}
+          }
+          if (!__bg || /^(transparent|rgba\(0, 0, 0, 0\))$/.test(String(__bg).trim())) __bg = '#0f0f0f';
+          window.__fnosYtBaseBg = __bg;
+        }
+        // #frosted-glass：滚动后 YouTube 才挂上的磨砂条（fixed top:0 h112 z2018 bg rgba(15,15,15,.8)），
+        // 它就是「一滚动黑直角就回来」的元凶（CDP elementsFromPoint 实测）。
+        const __list = ['html', 'body', 'ytd-app', 'ytd-watch-flexy', '#content', '#contentContainer',
+          '#page-manager', '#masthead-container', '#guide', 'ytd-masthead', '#background', '#page',
+          '#columns', '#primary', '#secondary', '#frosted-glass', '#masthead'];
+        for (let __i = 0; __i < __list.length; __i++) {
+          const __s = __list[__i];
+          const __el = __s === 'html' ? __de : (__s === 'body' ? document.body : document.querySelector(__s));
+          if (!__el || !__el.style) continue;
+          // 值已经对了就不再写：重复写 style 会触发 MutationObserver 自激
+          const __doneBg = __el.style.getPropertyValue('background-color') === 'transparent'
+            && __el.style.getPropertyPriority('background-color') === 'important';
+          if (!__doneBg) {
+            __el.style.setProperty('background-color', 'transparent', 'important');
+            __el.style.setProperty('background-image', 'none', 'important');
+          }
+          // #frosted-glass 带 backdrop-filter:blur(48px)（滚动后 YouTube 才挂上），
+          // 它会强制生成合成层并把背景采样成近乎不透明的像素（实测四角 alpha≈249），
+          // 光把底色设透明没用，必须连 backdrop-filter 一起关掉。
+          if (__s === '#frosted-glass' || __s === '#masthead-container' || __s === 'ytd-masthead') {
+            if (__el.style.getPropertyValue('backdrop-filter') !== 'none') {
+              __el.style.setProperty('backdrop-filter', 'none', 'important');
+              __el.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
+            }
+          }
+        }
+        let __d = document.getElementById('fnos-yt-backdrop');
+        if (!__d) {
+          __d = document.createElement('div');
+          __d.id = 'fnos-yt-backdrop';
+          __de.appendChild(__d);
+        }
+        // v5.4.29：不透明窗 + setShape 会在被裁区域露出 Windows 窗口类白色背景（四角白色小方块），
+        // 所以改回 transparent:true + CSS 圆角底板。顶角跟 barCorner、底角跟 winCorner。
+        const __rTop2 = __tbCornerRadius(TB.barCorner);
+        const __rBot2 = __tbCornerRadius(TB.winCorner);
+        const __pw2 = (px) => 'calc(' + px + 'px / var(--fnos-f, 1))';
+        const __radius2 = __rTop2 > 0 || __rBot2 > 0
+          ? (__pw2(__rTop2) + ' ' + __pw2(__rTop2) + ' ' + __pw2(__rBot2) + ' ' + __pw2(__rBot2))
+          : '0';
+        const __css = 'position:fixed;left:0;top:0;inset:0;pointer-events:none;z-index:-1;'
+          + 'background:' + window.__fnosYtBaseBg + ';'
+          + 'border-radius:' + __radius2 + ';';
+        if (__d.__fnosCss !== __css) { __d.__fnosCss = __css; __d.style.cssText = __css; }
+        if (!window.__fnosYtBdHooked) {
+          window.__fnosYtBdHooked = true;
+          const __again = () => {
+            if (window.__fnosYtApplying) return;
+            if (window.__fnosYtAgainT) return;
+            window.__fnosYtAgainT = setTimeout(() => {
+              window.__fnosYtAgainT = 0;
+              try { window.__fnosYtBackdropApply(); } catch (_e2) {}
+            }, 120);
+          };
+          ['yt-navigate-finish', 'yt-page-data-updated', 'yt-player-updated', 'resize'].forEach((__ev) => {
+            window.addEventListener(__ev, __again, true);
+          });
+          // v5.4.17：滚轮一滚黑直角就回来 —— YouTube 在首屏滚动时会把 masthead/#contentContainer
+          // 等节点重建或重新设回底色，inline 透明样式跟着新节点一起没了。
+          // 所以补两条兜底：滚动节流重铺 + MutationObserver 盯 style/class/childList。
+          window.addEventListener('scroll', __again, { passive: true, capture: true });
+          try {
+            if (!window.__fnosYtBdObs && typeof MutationObserver !== 'undefined') {
+              window.__fnosYtBdObs = new MutationObserver(__again);
+              window.__fnosYtBdObs.observe(__de, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+            }
+          } catch (_e5) {}
+          [500, 1500, 3000, 6000].forEach((__ms) => {
+            setTimeout(() => { try { window.__fnosYtBackdropApply(); } catch (_e3) {} }, __ms);
+          });
+        }
+      } catch (_e) {}
+      window.__fnosYtApplying = false;
+    }
+    window.__fnosYtBackdropApply = __ytBackdropApply;
+
     function __applyWinCornerStyle() {
       try {
         let el = document.getElementById('fnos-win-corner');
@@ -1434,6 +1854,13 @@ module.exports = function injectTitleBar(ctx) {
         const __topR = __winHalf ? 0 : __winR;
         const __botR = __winR;
         const __wr = __pw(__topR) + ' ' + __pw(__topR) + ' ' + __pw(__botR) + ' ' + __pw(__botR);
+        // v5.4.16（用户工单：YouTube 窗的窗口四角要与偏好设置一致）——
+        // 取消 v5.4.3~v5.4.15 的「YouTube 不写页面 clip-path、按方角处理」特判。
+        // 家里机实测（C:\Windows\Temp\cliptest.ps1）：页面 html 上加
+        // clip-path:inset(0 round 0 0 20px 20px) 之后，YouTube 首页续拉正常
+        // （items 31 → 127、scrollY 10038、scrollHeight 13635），v5.4.3 记录的
+        // 「恒 31」是当时连带把滚动交给 body 的那套壳造成的，不是 clip 本身。
+        // 所以这里不再有 YouTube 分支，窗口外形统一按【窗口四角】写 clip-path。
         // v4.0.11（用户工单：半圆角对 xapp 窗口不生效）——
         // xapp 分支把 clip-path 写在 html 上，原来 half 只覆盖 html:root>body，
         // html 的 20px 全圆角压过来 → xapp 窗永远全圆角。现在 half/round 都同时命中 html:root。
@@ -1443,17 +1870,51 @@ module.exports = function injectTitleBar(ctx) {
         // 而 mac 上窗口本身已由系统roundedCorners 画了标准 squircle —— 页面再叠一层圆弧只会打架。
         // 所以：mac 上**不再用页面 clip 画窗口外形**，交给系统；页面只保证不透明底色填满。
         // （直角档仍需 clip，否则系统圆角会露出来。）
-        if (isMac) {
+        // v5.4.16.1（用户工单：YouTube 窗加裁剪后「刚开始能加载、过一会就黑屏」）——
+        // 家里机同页同窗 A/B 实测（CDP Page.captureScreenshot，同一次会话内切换）：
+        //   不裁：679,410 B 完整画面
+        //   html:root 裁：3,753 B 纯底色（等于整页不绘制）
+        //   html + will-change / + 不透明底色 / + contain:paint：一律 3,753 B
+        //   ytd-app 裁 / body 裁（body 高 0）：画面在，但覆盖不到视口，等于没裁
+        // 结论：在这台机器的合成路径上，给 YouTube 的根元素加 clip/mask 会让合成层直接不绘制，
+        // 这就是「过一会黑屏」。续拉本身不受裁剪影响（无裁/html 裁/body 裁三种情况都刷到 127 条），
+        // 之前「clip 掐死续拉」的判断是脚本滚动步长太小造成的误判。
+        // 因此：YouTube 窗**不做页面级窗口裁剪**（窗口保持方角，与其他应用窗口的差异只在这一点，
+        // 该差异是 Chromium 合成限制，不是配置没生效）；标题栏高度与四角仍走通用链路。
+        let __sel = 'html:root,html:root>body';
+        let __isYtWin = false;
+        try {
+          __isYtWin = /(^|\.)youtube\.com$/i.test(String((typeof location !== 'undefined' && location.hostname) || ''));
+        } catch (_) {}
+        if (__isYtWin) {
+          // v5.4.17：YouTube 窗不再裁根元素（会整页不绘制 = 黑屏），改成
+          // 「背景层全透明 + 自绘圆角底板」，让四角真的透出桌面（实测四角 alpha=0，见 __ytBackdropApply）。
+          el.textContent = 'html:root{clip-path:none !important;-webkit-clip-path:none !important;'
+            + 'border-radius:0 !important;mask-image:none !important;-webkit-mask-image:none !important;}'
+            + 'html[data-fnos-fs="1"] #fnos-yt-backdrop{border-radius:0 !important;}'
+            // v5.4.17：滚动后 YouTube 会把底色写回来（html[dark] 这类规则带 !important，
+            // 特异性比 `html` 高），这里用 `html:root:root` 提高特异性做样式表兜底。
+            + 'html:root:root,html:root:root>body,html:root:root ytd-app,html:root:root ytd-watch-flexy,'
+            + 'html:root:root #content,html:root:root #contentContainer,html:root:root #page-manager,'
+            + 'html:root:root #masthead-container,html:root:root #guide,html:root:root ytd-masthead,'
+            + 'html:root:root #background,html:root:root #page,html:root:root #columns,'
+            + 'html:root:root #primary,html:root:root #secondary,'
+            + 'html:root:root #frosted-glass,html:root:root #masthead'
+            + '{background-color:transparent !important;background-image:none !important;}'
+            + 'html:root:root #frosted-glass,html:root:root #masthead-container,html:root:root ytd-masthead'
+            + '{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}';
+          try { __ytBackdropApply(); } catch (_e4) {}
+        } else if (isMac) {
           el.textContent = ((__topR === 0 && __botR === 0)
-            ? 'html:root,html:root>body{clip-path:inset(0 round 0) !important;-webkit-clip-path:none !important;border-radius:0 !important;}'
-            : 'html:root,html:root>body{clip-path:none !important;-webkit-clip-path:none !important;}');
+            ? __sel + '{clip-path:inset(0 round 0) !important;-webkit-clip-path:none !important;border-radius:0 !important;}'
+            : __sel + '{clip-path:none !important;-webkit-clip-path:none !important;}');
         } else {
-        el.textContent = ((__topR === 0 && __botR === 0)
-          ? 'html:root,html:root>body{clip-path:none !important;-webkit-clip-path:none !important;border-radius:0 !important;}'
-          : ('html:root,html:root>body{clip-path:inset(0 round ' + __wr + ') !important;'
-             + '-webkit-clip-path:inset(0 round ' + __wr + ') !important;}'));
+          el.textContent = ((__topR === 0 && __botR === 0)
+            ? __sel + '{clip-path:none !important;-webkit-clip-path:none !important;border-radius:0 !important;}'
+            : (__sel + '{clip-path:inset(0 round ' + __wr + ') !important;'
+               + '-webkit-clip-path:inset(0 round ' + __wr + ') !important;}'));
         }
-        try { console.log('[fnos-corner]', JSON.stringify({ bar: TB.barCorner, win: TB.winCorner, winHalf: __winHalf, topR: __topR, botR: __botR, clip: __wr })); } catch (_) {}
+        try { console.log('[fnos-corner]', JSON.stringify({ bar: TB.barCorner, win: TB.winCorner, winHalf: __winHalf, topR: __topR, botR: __botR, clip: __wr, ytScrollClip: __isYtWin })); } catch (_) {}
         try { ipcRenderer.send('fnos:media-log', { stage: 'corner.apply', barCorner: TB.barCorner, winCorner: TB.winCorner, half: __winHalf ? 1 : 0, topR: __topR, botR: __botR }); } catch (_) {}
       } catch (_) {}
     }
@@ -1591,7 +2052,21 @@ module.exports = function injectTitleBar(ctx) {
     let __frostClip = null;   // 裁切容器（只裁磨砂层，不影响皮肤异形层）
     let __frostEl = null;     // 模糊层本体
 
+    // v5.3.17（交接文档 P0）：皮肤有背景图时，磨砂裁剪层（#fnos-tb-frost-clip）与皮肤图层
+    // （#fnos-tb-bg）是兄弟节点，磨砂层 z-index:0 会把 z-index:-2 的皮肤层整片压住 →
+    // 用户症状「选了磨砂后皮肤切不出来，要来回切几次」。凡是皮肤要占标题栏背景，就不允许磨砂层存在。
+    function __skinTakesBarBg() {
+      try {
+        const sk = __skinState && __skinState.skin;
+        if (!sk || !sk.titlebar) return false;
+        const bg = sk.titlebar.background;
+        if (!bg || !bg.type || bg.type === 'none') return false;
+        return true;
+      } catch (_) { return false; }
+    }
+
     function __ensureFrostLayer(bar) {
+      if (__skinTakesBarBg()) { __dropFrostLayer(bar); try { __tbLog('frost.skip', { why: 'skin' }); } catch (_) {} return null; }
       if (__frostClip && __frostClip.parentNode === bar && __frostEl) return __frostEl;
       if (!__frostClip) {
         __frostClip = document.createElement('div');
@@ -1629,7 +2104,11 @@ module.exports = function injectTitleBar(ctx) {
 
     function __dropFrostLayer(bar) {
       try {
-        if (__frostClip && __frostClip.parentNode) __frostClip.parentNode.removeChild(__frostClip);
+        if (__frostClip && __frostClip.parentNode) {
+          __frostClip.parentNode.removeChild(__frostClip);
+          // v5.3.17：留一条日志，便于验证「磨砂 → 皮肤」切换时磨砂层确实被摘掉（交接文档 §10 第 2/3 条）
+          try { __tbLog('frost.drop', { by: __skinTakesBarBg() ? 'skin' : 'style' }); } catch (_) {}
+        }
       } catch (_) {}
     }
 
@@ -1698,6 +2177,9 @@ module.exports = function injectTitleBar(ctx) {
         // v4.0.31：标题栏外观每次变化都顺手重算球的外观（follow 模式下球就是标题栏的镜像）
         try { __applyBallLook(); } catch (_) {}
         if (__applySkinLayers(bar)) {
+          // v5.3.17（交接文档 P0）：皮肤接管标题栏背景时必须摘掉磨砂层，否则磨砂层 z-index:0
+          // 会把皮肤层（z-index:-2）整片盖住 —— 「磨砂 → 皮肤」切换时看不见皮肤。
+          __dropFrostLayer(bar);
           bar.style.setProperty('-webkit-app-region', 'no-drag');
           bar.__skinNoDrag = true;
           bar.style.background = 'transparent';
@@ -2360,7 +2842,7 @@ module.exports = function injectTitleBar(ctx) {
         menuBtn.id = 'fnos-tb-menu';
         menuBtn.title = '菜单（文件/下载/视图/工具/设置/帮助）';
         __setCss(menuBtn, 'width:46px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0;-webkit-app-region:no-drag;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));');
-        menuBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.95)" stroke-width="1.5" stroke-linecap="round"/></svg>';
+        __setHTML(menuBtn, '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="rgba(255,255,255,0.95)" stroke-width="1.5" stroke-linecap="round"/></svg>');
         menuBtn.addEventListener('mouseenter', () => { menuBtn.style.background = 'rgba(255,255,255,0.12)'; });
         menuBtn.addEventListener('mouseleave', () => { menuBtn.style.background = 'transparent'; });
         menuBtn.addEventListener('click', () => {
@@ -2378,6 +2860,36 @@ module.exports = function injectTitleBar(ctx) {
         });
         left.appendChild(menuBtn);
 
+        // v5.4.1（CLIENT-HANDOFF §10.1）：YouTube 直连窗的「导入登录态」入口。
+        // 直连 https://www.youtube.com/ 之后不再经过 NAS 外壳页，原来外壳里的「插头」按钮就没了，
+        // 这里在自绘标题栏上把它补回来：选本机 cookies.txt → 主进程写进 session → 自动刷新。
+        try {
+          if (/(^|\.)youtube\.com$/i.test(String((window.location && window.location.hostname) || ''))) {
+            const ytBtn = document.createElement('button');
+            ytBtn.id = 'fnos-tb-yt-login';
+            ytBtn.title = '导入登录态（选 cookies.txt）';
+            __setCss(ytBtn, 'width:34px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0;-webkit-app-region:no-drag;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));');
+            __setHTML(ytBtn, '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M8 1.8v6.4M8 8.2L5.6 5.8M8 8.2l2.4-2.4M3 10.4v2.2c0 .5.4.9.9.9h8.2c.5 0 .9-.4.9-.9v-2.2" stroke="rgba(255,255,255,0.95)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>');
+            ytBtn.addEventListener('mouseenter', () => { ytBtn.style.background = 'rgba(255,255,255,0.12)'; });
+            ytBtn.addEventListener('mouseleave', () => { ytBtn.style.background = 'transparent'; });
+            ytBtn.addEventListener('click', () => {
+              try {
+                const tip = document.createElement('div');
+                tip.textContent = '请选择 cookies.txt…';
+                __setCss(tip, 'position:fixed;left:50%;transform:translateX(-50%);bottom:26px;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,0.82);color:#fff;font-size:12px;z-index:2147483000;pointer-events:none;');
+                (document.body || document.documentElement).appendChild(tip);
+                Promise.resolve(ipcRenderer.invoke('yt:import-cookies')).then((r) => {
+                  try {
+                    tip.textContent = (r && r.ok) ? ('已导入 ' + r.set + ' 条 cookie，正在刷新…') : ((r && r.canceled) ? '已取消' : ('导入失败：' + ((r && r.err) || '未知错误')));
+                  } catch (_) {}
+                  setTimeout(() => { try { tip.remove(); } catch (_) {} }, 2600);
+                }).catch(() => { try { tip.textContent = '导入失败'; setTimeout(() => { try { tip.remove(); } catch (_) {} }, 2200); } catch (_) {} });
+              } catch (_) {}
+            });
+            left.appendChild(ytBtn);
+          }
+        } catch (_) {}
+
         // 右侧：最小化/最大化/关闭——实心 Windows 风格，按钮可点击区域充足
         const btns = document.createElement('div');
         __setCss(btns, '-webkit-app-region:no-drag;pointer-events:auto;display:flex;align-items:stretch;height:34px;margin-right:8px;overflow:hidden;');
@@ -2393,7 +2905,7 @@ module.exports = function injectTitleBar(ctx) {
             'padding:0', '-webkit-app-region:no-drag', 'flex:0 0 auto',
             'filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85))'
           ].join(';'));
-          b.innerHTML = svg;
+          __setHTML(b, svg);
           // v2.0.3：确保SVG图标不受页面CSS影响
           const svgEl = b.querySelector('svg');
           if (svgEl) { __setCss(svgEl, 'display:block;pointer-events:none;flex-shrink:0;');; }
@@ -2416,7 +2928,7 @@ module.exports = function injectTitleBar(ctx) {
 
         minBtn.addEventListener('click', () => { try { ipcRenderer.send('window-minimize'); } catch (_) {} });
         maxBtn.addEventListener('click', () => { try { ipcRenderer.send('window-maximize'); } catch (_) {} });
-        closeBtn.addEventListener('click', () => { try { ipcRenderer.send('window-close'); } catch (_) {} });
+        closeBtn.addEventListener('click', (ev) => { try { ipcRenderer.send('window-close', { force: !!(ev && ev.shiftKey) }); } catch (_) {} });
         // v1.62：原生拖拽兜底。-webkit-app-region:drag 在置顶嵌入 mpv 存在时可能失灵，
         // 这里在顶部热区/标题栏空白处左键 mousedown 主动调 startDrag；点按钮/☰ 时 target
         // 命中按钮（no-drag 区）不触发，避免影响点击。
@@ -2807,6 +3319,12 @@ module.exports = function injectTitleBar(ctx) {
           // 让 #root / music-app-layout 也扣掉标题栏高度，整页正好落在 34..800。
           '#root{height:calc(100vh - var(--fnos-bar-h, 34px)) !important;min-height:0 !important;}',
           '.music-app-layout{height:100% !important;min-height:0 !important;}',
+          // v5.4.46（用户工单：点底部控制栏展开的「正在播放」全屏播放页，顶部内容被标题栏压住）：
+          // 全屏播放浮层是 React 内联 style 的 position:fixed; inset:0（data-now-playing-shell），
+          // /music 分支不做 body transform，fixed 仍相对 viewport → top:0 直顶到自绘标题栏底下
+          // （顶部菜单/头像/窗口按钮重叠）。把它按 --fnos-bar-h 下推，底部仍贴 0；
+          // 内联 inset:0 被 !important 的 top 覆盖，高度自然变成 100vh - 标题栏。
+          'html>body [data-now-playing-shell]{top:var(--fnos-bar-h, 34px) !important;}',
           // v4.0.83（用户要求）：播放条整体缩到 80%，底边对齐、水平居中
           '.music-player-glass{transform:scale(.8) !important;transform-origin:bottom center !important;}',
           // v4.0.86（用户要求）：保留应用窗 20px 圆角，只把音乐页自带 body 背景去掉（透明），
@@ -2901,7 +3419,10 @@ module.exports = function injectTitleBar(ctx) {
               // 页面 absolute 图层被整体下移且高度仍 100vh → 底部播放条被挤出视口。
               // 音乐页明确跳过这个兜底。
               const __isMusic80 = /\/music(\/|\?|$)/i.test(String(location.href || ''));
-              if (!__isMusic80 && __pt === '0px' && document.body && !document.body.__fnosTransformFallback) {
+              // v5.4.2：YouTube 直连窗刻意不挂让位壳（paddingTop 就该是 0），
+              // 这里若再兜底加 transform/高度，会把 window 滚动又截回 body → 无限滚动再次失效。
+              const __isYt98 = /(^|\.)youtube\.com$/i.test(String(location.hostname || ''));
+              if (!__isMusic80 && !__isYt98 && __pt === '0px' && document.body && !document.body.__fnosTransformFallback) {
                 document.body.__fnosTransformFallback = true;
                 const __barH2 = __barHeight();
                 document.body.style.setProperty('transform', 'translateY(calc(' + __barH2 + 'px / var(--fnos-f, 1)))', 'important');
@@ -2923,7 +3444,13 @@ module.exports = function injectTitleBar(ctx) {
         // 录制任务标签栏都是 fixed;top:0，仍停在视口 y=0，正好被 34px 的标题栏盖住。
         // 这里补一遍「贴顶 fixed 元素整体下移标题栏高度」，只动 top 落在标题栏带内的元素，
         // 原值记在元素上以便还原，窗口缩放/标题栏高度变化可重算。
-        try { __watchFixedTop(); } catch (_) {}
+        // v5.4.8：YouTube 直连窗跳过——__watchFixedTop 会给 #masthead 写 translate:0 34px，
+        // 叠加我们给 #masthead-container 的 top:34 → 实测 #masthead 落在 68px，标题栏和内容之间
+        // 空出一条 34px 黑带。YouTube 的让位由 __YT_LAYOUT_CSS 统一负责。
+        try {
+          const __isYtWF = /(^|\.)youtube\.com$/i.test(String((typeof location !== 'undefined' && location.hostname) || ''));
+          if (!__isYtWF) __watchFixedTop();
+        } catch (_) { try { __watchFixedTop(); } catch (_) {} }
         // v4.0.16：给 body 补不透明底色，修新标签窗整窗透明透出桌面。
         // v4.0.25：只在页面加载完成后补一次（旧版 0/500/1800 三次 + 扫元素抢色，见函数注释）
         try { setTimeout(__applyXappBodyBg, 1800); } catch (_) {}
@@ -3010,6 +3537,19 @@ module.exports = function injectTitleBar(ctx) {
           '[class~="leading-[18px]"]{line-height:calc(18px * var(--ui-scale, 1)) !important;}' +
           '[class~="gap-[10px]"]{gap:calc(10px * var(--ui-scale, 1)) !important;}' +
           '[class~="pt-[22px]"]{padding-top:calc(22px * var(--ui-scale, 1)) !important;}' +
+          // v5.3.18（用户工单：启动台图标要和主页面图标一样大）：上面那套规则只认桌面网格的
+          // size-[52px]/w-[144px]/h-[120px]，启动台（点底部 dock 第二个图标）用的是另一套 class
+          // ——卡片 h-[156px] w-[172px]、图标行 h-20、图标盒 size-[80px] p-[15%]（内容 56px）——
+          // 一个都没被缩放，于是同一台机器上桌面图标 52*0.8=42px、启动台图标 56px，肉眼明显偏大。
+          // 这里把启动台也挂到同一个 --ui-scale 上：卡片 172/156、图标行 80、文字 16 全部 ×系数，
+          // 图标盒按 80*0.7=56 折算成 74.29 才让「内容」正好等于桌面的 52*系数（保证两边像素同大）；
+          // 网格列宽 repeat(auto-fill,172px) 是 class 不是 inline style，用 [class*=] 覆盖即可。
+          // 因为两边都是 calc(*var(--ui-scale))，任何后续调系数（或改 --ui-scale 的实现方式）都会同步变。
+          '[class~="h-[156px]"][class~="w-[172px]"]{width:calc(172px * var(--ui-scale, 1)) !important;height:calc(156px * var(--ui-scale, 1)) !important;}' +
+          '[class~="h-[156px]"][class~="w-[172px]"] > [class~="h-20"]{height:calc(80px * var(--ui-scale, 1)) !important;}' +
+          '[class~="h-[156px]"][class~="w-[172px]"] [class~="size-[80px]"]{width:calc(74.2857px * var(--ui-scale, 1)) !important;height:calc(74.2857px * var(--ui-scale, 1)) !important;}' +
+          '[class~="h-[156px]"][class~="w-[172px]"] > div:last-child{font-size:calc(16px * var(--ui-scale, 1)) !important;line-height:calc(24px * var(--ui-scale, 1)) !important;}' +
+          '[class*="repeat(auto-fill,_172px)"]{grid-template-columns:repeat(auto-fill, calc(172px * var(--ui-scale, 1))) !important;}' +
           // v2.17.8：主窗口也会承载 Docker/第三方应用（appwin.open.fnos-domain-in-main 把
           // *.fnos.net 应用降级到主窗打开，日志实测 Next Terminal、MoonTV 都走这条路）。
           // 这时主窗里的页面是固定视口 SPA（Tailwind h-screen / h-dvh / min-h-dvh），它们把根节点
@@ -3037,6 +3577,27 @@ module.exports = function injectTitleBar(ctx) {
         ].join('');
       }
       (document.head || document.documentElement).appendChild(__padStyle);
+      // v5.4.2（CLIENT-HANDOFF §10.3 复核结论，A/B 实测）：YouTube 直连窗不能套「应用窗让位壳」。
+      // 根因：这套壳把滚动交给 body（html{overflow:hidden;padding-top:34px} +
+      // body{height:100%;overflow-y:auto}），而 YouTube 首页的无限滚动监听 window 滚动。
+      // A/B 实测（同一窗口只是停掉本壳并复位 inline）：同样 10 次滚轮，items 31 → 127、
+      // scrollHeight 3958 → 13431；开着壳时恒为 31 / 3958（骨架屏永远不续拉）。
+      // 所以 youtube.com 一律不挂让位 CSS，标题栏让位改由 main.js __ytLayoutFix 只下移
+      // masthead / page-manager（几何与浏览器一致，滚动交还页面自己）。
+      try {
+        if (/(^|\.)youtube\.com$/i.test(String((typeof location !== 'undefined' && location.hostname) || ''))) {
+          __padStyle.textContent = '';
+          const __de2 = document.documentElement;
+          const __bd2 = document.body;
+          if (__de2 && __de2.style) {
+            ['overflow-y', 'overflow-x', 'padding-top', 'height'].forEach(function (k) { __de2.style.removeProperty(k); });
+          }
+          if (__bd2 && __bd2.style) {
+            ['transform', 'height', 'max-height', 'min-height', 'overflow', 'overflow-y', 'margin-top', 'padding-top'].forEach(function (k) { __bd2.style.removeProperty(k); });
+          }
+          ipcRenderer.send('fnos:media-log', { stage: 'titlebar.youtube-shell-off', pad: getComputedStyle(__de2).paddingTop, ov: getComputedStyle(__de2).overflowY });
+        }
+      } catch (_) {}
       // v4.0.25：把「本次给这页写了什么底色」记下来——下次同类问题一行日志即可定位，
       // 不用再靠截图采样像素（原日志只有 theme.normalize 的"打了补丁"，没有"改了什么"）。
       try {
@@ -3127,7 +3688,13 @@ module.exports = function injectTitleBar(ctx) {
     // （内容区顶部），与 fnos-desktop bar（y=0~34）形成"两层标题栏"。修复：应用窗口里，把 body 里
     // fixed 且吸附顶部（top:0）且未同时贴底（bottom 非 0）的元素反向补偿 translateY(-34px)，使其
     // 回到 y=0，被 fnos-desktop bar（z-index 更高）覆盖，只保留一层标题栏。
-    if (typeof process !== 'undefined' && Array.isArray(process.argv) && (process.argv.indexOf('--fnos-app-window') >= 0 || process.argv.indexOf('--fnos-live-window') >= 0)) {
+    // v5.4.9：YouTube 直连窗跳过整段补偿——它会给 #masthead 写 translate:0 34px，
+    // 与 __YT_LAYOUT_CSS 的 #masthead-container{top:0} 叠加后仍把 masthead 顶到 68px
+    // （用户截图：标题栏与内容之间空出 34px 黑带）。YouTube 的让位由 __YT_LAYOUT_CSS 统一负责。
+    const __isYtCompSkip = (function () {
+      try { return /(^|\.)youtube\.com$/i.test(String((typeof location !== 'undefined' && location.hostname) || '')); } catch (_) { return false; }
+    })();
+    if (!__isYtCompSkip && typeof process !== 'undefined' && Array.isArray(process.argv) && (process.argv.indexOf('--fnos-app-window') >= 0 || process.argv.indexOf('--fnos-live-window') >= 0)) {
       try {
         // v2.17.11: page-owned fixed top bar is pushed DOWN below the titlebar.
         // v2.15.52 used to lift it up and hide it under the bar (page body then ran
@@ -3139,9 +3706,40 @@ module.exports = function injectTitleBar(ctx) {
           try {
             if (!el || el.nodeType !== 1) return;
             const cs = getComputedStyle(el);
+            // v5.3.19：页面自己用 transform 做垂直位移的元素（典型是 a11y 跳转链接
+            // `.shell-skip-link`，transform:translate(-60px,-60px) 把它藏在视口外）——
+            // 我们再叠一个 translate 反而把它顶进视口露出半截，所以这类元素不参与补偿，
+            // 并把它身上之前写过的补偿清掉（否则旧值会一直留着）。
+            const __ownTy = (function () {
+              try {
+                const t = String(cs.transform || '');
+                if (!t || t === 'none') return 0;
+                const m = /matrix\(([^)]+)\)/.exec(t);
+                if (!m) return 0;
+                const p6 = m[1].split(',').map((x) => parseFloat(x));
+                return (p6.length === 6 && isFinite(p6[5])) ? p6[5] : 0;
+              } catch (_) { return 0; }
+            })();
+            if (Math.abs(__ownTy) > 0.5) {
+              if (el.__fnosFixedComp) { try { el.style.removeProperty('translate'); } catch (_) {} el.__fnosFixedComp = 0; }
+              return;
+            }
             if (cs.position !== 'fixed') return;
             const __top = parseFloat(cs.top), __bot = parseFloat(cs.bottom);
-            if (!isFinite(__top) || __top < 0 || __top > 40) return;
+            // v5.3.19：原本「藏在视口上方」的 fixed 元素（典型是 a11y 跳转链接 top:-18px）——
+            // body 下移 34px 后会把它顶进视口，露出半截文字压在标题栏上。这类元素本来就该
+            // 保持不可见，所以反向再抬一个标题栏高度把它推回去。只处理「现在真的露出来了」的。
+            if (isFinite(__top) && __top < 0) {
+              try {
+                const rr = el.getBoundingClientRect();
+                if (rr.bottom > 0 && rr.top < __barHeight()) {
+                  el.style.setProperty('translate', '0 ' + (-__barHeight()) + 'px', 'important');
+                  el.__fnosFixedComp = 1;
+                }
+              } catch (_) {}
+              return;
+            }
+            if (!isFinite(__top) || __top > 40) return;
             if (__bot === 0) return;
             const r = el.getBoundingClientRect();
             const __h = Math.round(r.height);
@@ -3151,6 +3749,7 @@ module.exports = function injectTitleBar(ctx) {
             const want = '0 ' + bh + 'px';
             if (el.style.getPropertyValue('translate') === want && el.style.getPropertyPriority('translate') === 'important') return;
             el.style.setProperty('translate', want, 'important');
+            el.__fnosFixedComp = 1;
           } catch (_) {}
         };
         const __scanFixedTop = () => {
@@ -3169,6 +3768,53 @@ module.exports = function injectTitleBar(ctx) {
         } catch (_) {}
         try { window.addEventListener('resize', __queueComp, { passive: true }); } catch (_) {}
         try { window.addEventListener('load', __queueComp, { once: true }); } catch (_) {}
+
+        // v5.3.19（用户工单：飞牛应用 OpenClaw 内容区被标题栏压住、下部被裁切）——
+        // 根因：这个应用用自定义元素（openclaw-app / openclaw-app-shell）+ 样式表里的
+        // height:100vh 撑根容器，既不是 Tailwind 的 .h-screen/.h-dvh，也没有 inline style 和
+        // class 里的 "100vh" 字样，上面那几条 [class*="100vh"]/[style*="100vh"] 的 max-height
+        // 兜底一条都没命中 → 根容器 = 整窗高(813)，而 body 已按标题栏让位改成 779 →
+        // ① 底部 34px 溢出被裁（下部被裁）；② body 又是 overflow-y:auto，浏览器为把焦点元素
+        // 露出来会把它滚 34px，于是整片内容上移、第一行钻进标题栏底下（顶部被压）。
+        // 修法：把「高度正好等于整窗高（±4px）」的容器统一收口到可见高度（max-height + min-height:0），
+        // 并把 body 被浏览器滚走的那 34px 复位。只认「≈100vh」的根容器，普通长列表/文档流不动。
+        const __clampViewportRoots = () => {
+          try {
+            if (!document.body) return 0;
+            const bh = __barHeight();
+            const vh = window.innerHeight || 0;
+            if (!(vh > 120) || !(bh > 0)) return 0;
+            const all = document.querySelectorAll('body *');
+            let n = 0;
+            for (let i = 0; i < all.length; i++) {
+              const el = all[i];
+              if (!el || el.nodeType !== 1) continue;
+              if (el === document.body) continue;
+              const cs = getComputedStyle(el);
+              if (cs.position === 'fixed') continue; // 浮层/tooltip 由 __compFixedTop 管
+              const h = el.getBoundingClientRect().height;
+              if (!(h >= vh - 4 && h <= vh + 4)) continue; // 只收口「整窗高」的根容器
+              el.style.setProperty('max-height', 'calc(100vh - ' + bh + 'px / var(--fnos-f, 1))', 'important');
+              el.style.setProperty('min-height', '0', 'important');
+              n++;
+            }
+            if (n > 0 && document.body.scrollTop) { try { document.body.scrollTop = 0; } catch (_) {} }
+            return n;
+          } catch (_) { return 0; }
+        };
+        const __scanAll = () => {
+          try { __scanFixedTop(); } catch (_) {}
+          try {
+            const n = __clampViewportRoots();
+            if (n > 0) ipcRenderer.send('fnos:media-log', { stage: 'titlebar.clamp-roots', clamped: n, barH: __barHeight(), vh: window.innerHeight });
+          } catch (_) {}
+        };
+        try { __scanAll(); } catch (_) {}
+        try { setTimeout(__scanAll, 300); } catch (_) {}
+        try { setTimeout(__scanAll, 1200); } catch (_) {}
+        try { setTimeout(__scanAll, 2600); } catch (_) {}
+        try { window.addEventListener('resize', () => { try { __scanAll(); } catch (_) {} }, { passive: true }); } catch (_) {}
+        try { document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { __scanAll(); } catch (_) {} } }); } catch (_) {}
       } catch (_) {}
     }
 
@@ -3296,7 +3942,7 @@ module.exports = function injectTitleBar(ctx) {
         try {
           const __sk = (__skinState && __skinState.skin && __skinState.skin.titlebar) || null;
           if (__sk && __skinState.skinDir) {
-            const __img = __loadSkinAsset(__skinState.skinDir, 'bg_alpha.webp');
+            const __img = __loadSkinAsset(__skinState.skinDir, __skinPosterName());
             if (__img) {
               bar.style.backgroundImage = 'url(\'' + __img + '\')';
               bar.style.backgroundSize = 'cover';
@@ -3304,7 +3950,7 @@ module.exports = function injectTitleBar(ctx) {
               bar.style.backgroundColor = 'transparent';
               // v5.1.4（工单 10）：内嵌窗底图同样走「缩放上限」，避免方形素材被放大裁掉文字
               try { bar.__tbBgFitMode = (__sk.background && __sk.background.fit === 'contain') ? 'contain' : ''; __tbBgFit(bar, 'embed'); } catch (_) {}
-              __tbLog('embed.skin.static', { to: 'bg_alpha.webp' });
+              __tbLog('embed.skin.static', { to: __skinPosterName() });
             }
           }
         } catch (_) {}
@@ -3357,7 +4003,7 @@ module.exports = function injectTitleBar(ctx) {
           b.id = id;
           b.title = titleTxt;
           __setCss(b, 'width:40px;height:34px;border:none;outline:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;-webkit-app-region:no-drag;flex:0 0 auto;');
-          b.innerHTML = svg;
+          __setHTML(b, svg);
           const svgEl = b.querySelector('svg');
           if (svgEl) __setCss(svgEl, 'display:block;pointer-events:none;flex-shrink:0;');;
           b.addEventListener('mouseenter', () => { b.style.background = hoverBg; });
@@ -3371,7 +4017,7 @@ module.exports = function injectTitleBar(ctx) {
         // —/□/✕ 走现成 window-minimize/maximize/close IPC（零新增 IPC）
         minBtn.addEventListener('click', () => { try { ipcRenderer.send('window-minimize'); } catch (_) {} });
         maxBtn.addEventListener('click', () => { try { ipcRenderer.send('window-maximize'); } catch (_) {} });
-        closeBtn.addEventListener('click', () => { try { ipcRenderer.send('window-close'); } catch (_) {} });
+        closeBtn.addEventListener('click', (ev) => { try { ipcRenderer.send('window-close', { force: !!(ev && ev.shiftKey) }); } catch (_) {} });
         if (!isMac) { btns.appendChild(minBtn); btns.appendChild(maxBtn); btns.appendChild(closeBtn); }
         bar.appendChild(left);
         const dragStrip = document.createElement('div');
@@ -3711,7 +4357,7 @@ module.exports = function injectTitleBar(ctx) {
 
         const panel = document.createElement('div');
         panel.id = 'fnos-account-switcher';
-        panel.innerHTML = `
+        __setHTML(panel, `
           <div id="fnos-acct-trigger" title="切换账号">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
@@ -3723,7 +4369,7 @@ module.exports = function injectTitleBar(ctx) {
             <div id="fnos-acct-list"></div>
             <div id="fnos-acct-add" class="fnos-acct-item">+ 登录其它账号</div>
           </div>
-        `;
+        `);
 
         // iOS27 液态玻璃风格
         const style = document.createElement('style');
@@ -4025,7 +4671,7 @@ module.exports = function injectTitleBar(ctx) {
               if (res && res.success) accounts = res.data || [];
             } catch (_) {}
             
-            listEl.innerHTML = '';
+            __emptyEl(listEl);
             if (accounts.length === 0) {
               // v3.0.28：CSP 页面下 innerHTML 里的 style 属性同样会被拒，改为 DOM 构造
               try {
@@ -4040,11 +4686,11 @@ module.exports = function injectTitleBar(ctx) {
             accounts.forEach(acct => {
               const item = document.createElement('div');
               item.className = 'fnos-acct-item' + (acct.isActive ? ' active' : '');
-              item.innerHTML = `
+              __setHTML(item, `
                 <span class="acct-dot"></span>
                 <span class="acct-label">${acct.label || acct.origin || '未知'}</span>
                 <span class="acct-remove" title="移除账号">×</span>
-              `;
+              `);
               item.querySelector('.acct-label').addEventListener('click', () => {
                 if (!acct.isActive) {
                   try {
@@ -4969,9 +5615,9 @@ module.exports = function injectTitleBar(ctx) {
           const s = document.createElement('span');
           s.className = 'fnos-iw-ico fnos-iw-ico-' + kind;
           s.style.cssText = 'display:flex;align-items:center;justify-content:center;width:44px;height:100%;flex:0 0 auto;cursor:pointer;color:inherit;';
-          if (kind === 'min') s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M3 8H13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
-          else if (kind === 'max') s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16"><rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
-          else s.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+          if (kind === 'min') __setHTML(s, '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M3 8H13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>');
+          else if (kind === 'max') __setHTML(s, '<svg width="12" height="12" viewBox="0 0 16 16"><rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>');
+          else __setHTML(s, '<svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>');
           s.setAttribute('role', 'button');
           s.title = kind === 'min' ? '最小化' : kind === 'max' ? '最大化/还原' : '关闭';
           return s;
@@ -5244,7 +5890,26 @@ module.exports = function injectTitleBar(ctx) {
       } catch (_) {}
     }
 
-    const start = () => { try { __applyKeepLogin(); __setupFullscreen(); if (EMBED) { buildEmbed(); } else { build(); buildAccountSwitcher(); } __ensureContentOffset(); __setupZoomControls(); __decoyFndeskAutoBottom(); __guardSysWidget(); __watchSticky37(); __watchQbTheme38(); __watchInPageWindows(); } catch (_) {} };
+    const start = () => { try { __applyKeepLogin(); __setupFullscreen(); if (EMBED) { buildEmbed(); } else { build(); buildAccountSwitcher(); } __ensureContentOffset();
+      // v5.3.46：标题栏看门狗——第三方页面（YouTube / Google 登录页等）是纯 SPA，
+      // 会整片替换 body/head，把注入的 #fnos-titlebar 连同窗口圆角 CSS 一起冲掉，
+      // 表现为「快捷方式打开的应用没有标题栏、四角变直角、窗口也没法拖」。
+      // 这里每 1.5s 检查一次，缺失就整件重建（建前先清残留 hotzone，避免 id 重复）。
+      try {
+        setInterval(() => {
+          try {
+            if (document.getElementById('fnos-titlebar')) return;
+            if (document.documentElement && document.documentElement.getAttribute('data-fnos-fs') === '1') return;
+            const __old = document.getElementById('fnos-titlebar-hotzone');
+            if (__old && __old.parentNode) { __old.parentNode.removeChild(__old); }
+            const __nowT = Date.now();
+            if (window.__fnosTbGuardAt && __nowT - window.__fnosTbGuardAt < 1200) return;
+            window.__fnosTbGuardAt = __nowT;
+            if (EMBED) buildEmbed(); else build();
+            try { ipcRenderer.send('fnos:media-log', { stage: 'titlebar.guard-rebuild', embed: EMBED ? 1 : 0, href: String(location.href || '').slice(0, 80) }); } catch (_) {}
+          } catch (_) {}
+        }, 1500);
+      } catch (_) {} __setupZoomControls(); __decoyFndeskAutoBottom(); __guardSysWidget(); __watchSticky37(); __watchQbTheme38(); __watchInPageWindows(); } catch (_) {} };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
   } catch (e) {

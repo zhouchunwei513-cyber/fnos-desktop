@@ -157,13 +157,21 @@ body {
 .setup-actions { justify-content: flex-end; }
 
 .rewrite-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+/* v5.3.20（用户工单：规则里的长地址被输入框裁掉，看不全也没法核对）——
+   原来一行塞「匹配 + → + 替换 + 删除」四列，两个 URL 输入框各占不到一半宽度，
+   100 多字符的内网/外网地址一律截断。改成一张规则卡两行：第一行匹配、第二行替换。 */
 .rewrite-row {
-  display: grid; grid-template-columns: 1fr 24px 1fr 28px; gap: 8px; align-items: center;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: 14px;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.08);
 }
-.rewrite-row .glass-input { padding: 0 12px; height: 40px; font-size: 12.5px; }
-.rewrite-arrow { color: rgba(233,239,255,.4); text-align: center; font-size: 16px; }
+.rewrite-row .rw-line1, .rewrite-row .rw-line2 { display: flex; align-items: center; gap: 8px; }
+.rewrite-row .rw-line1 > .input-wrap, .rewrite-row .rw-line2 > .input-wrap { flex: 1 1 auto; min-width: 0; }
+.rewrite-row .glass-input { padding: 0 12px; height: 40px; font-size: 12.5px; width: 100%; }
+.rewrite-row input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.rewrite-arrow { color: rgba(233,239,255,.45); font-size: 15px; flex: 0 0 auto; }
 .rewrite-del {
-  width: 28px; height: 28px; border-radius: 8px; border: 0; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 8px; border: 0; cursor: pointer; flex: 0 0 auto;
   background: rgba(255,255,255,.06); color: rgba(233,239,255,.65); font-size: 16px;
 }
 .rewrite-del:hover { background: rgba(255,90,120,.2); color: #ffd0d8; }

@@ -10,6 +10,8 @@
  *  - v1.7.0：修复玻璃对话框按钮无响应（独立 preload + contextBridge）；菜单栏改为常驻显示。
  *  - 帮助菜单：操作步骤；关于菜单：版本更新内容。
  */
+// v5.4（2026-12）：微信剪贴板上行（wechat:paste 文件/图片/文字三态分流）、右键菜单（wechat:menu）、
+// 另存为/打开/定位、中转目录配置、进度事件 wechat:xfers —— 详见 __wechatPasteAuto / __wechatContextMenu。
 const {
   app, BrowserWindow, Menu, shell, session, ipcMain, dialog, screen, Tray, nativeImage, safeStorage,
   globalShortcut, net, powerMonitor, webContents, clipboard,
@@ -550,9 +552,30 @@ function __armFrameInject24(win, tag) {
 // v2.5.8 r24（问题8）：复用窗黑屏自愈——快捷方式/主页面二次打开复用已开窗时只 focus 不修复，
 // 窗渲染面丢失致黑屏持续=用户实锤"第二次点击后黑屏、主页面打开应用也黑屏"。
 // focus 后快速黑屏快检（capturePage 均值），纯黑先 invalidate 重绘，仍黑则 reload。
-function __healReuseWin24(w, tag) {
+function __healReuseWin24(w, tag, wantUrl) {
   try {
     if (!w || w.isDestroyed() || !w.webContents || w.webContents.isDestroyed()) return;
+    // v5.3.29：复用旧窗时先「回正地址」——真机实证（2026-11-28 09:04）DSH 窗在会话失效期间被带到
+    // 桌面根 http://<nas>:5666/ 后，复用逻辑只 show/focus 不再导航，于是每次点 DSH 看到的都是主页面。
+    try {
+      const cur = String(w.webContents.getURL() || '');
+      const want = String(wantUrl || w.__fnAppUrl || '');
+      let cu = null;
+      let wu = null;
+      try { cu = new URL(cur); } catch (_) {}
+      try { wu = new URL(want); } catch (_) {}
+      if (cu && wu && /^https?:/i.test(wu.href)) {
+        const curBad = (cu.pathname === '/' || cu.pathname === '') || /^\/login/i.test(cu.pathname);
+        const wantDeep = !!wu.pathname && wu.pathname !== '/' && wu.pathname.length > 1;
+        if (curBad && wantDeep && cu.host === wu.host && !w.__fnReuseNavTried) {
+          w.__fnReuseNavTried = true;
+          try { w.__fnAppUrl = wu.href; } catch (_) {}
+          try { fnosLog('warn', 'launch', 'reuse.heal-nav', { tag: String(tag || ''), winId: w.id, from: cur.slice(0, 120), to: wu.href.slice(0, 120) }); } catch (_) {}
+          try { const __p = w.loadURL(wu.href, { userAgent: getNasUA() }); if (__p && __p.catch) __p.catch(() => {}); } catch (_) {}
+          return;
+        }
+      }
+    } catch (_) {}
     try { w.webContents.invalidate(); } catch (_) {}
     setTimeout(() => {
       try {
@@ -666,6 +689,7 @@ if (process.platform === 'win32') {
 // GlobalMediaControls / HardwareMediaKeyHandling 等服务，这些会影响飞牛影视的投屏、
 // 媒体控制、硬件多媒体键等功能，v1.10.5 全部恢复，只保留与 NAS 业务无关、纯性能向的开关。
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+
 // v1.29.2：放宽第三方 Cookie / SameSite 限制（合并进下方唯一的 --disable-features 列表，
 // 见 SameSiteByDefaultCookies 等项）。FN ID 登录(FN Connect)跨 fnos.net/static2.fnnas.com 跨站
 // 带凭据请求，Chromium108 默认较严格会导致登录 cookie 写不回 → "FN ID 无法登录"。
@@ -2144,6 +2168,7 @@ function defaultSettings() {
     activeAccountOrigin: '',
     iptv: {
       iptvBaseUrl: '',       // 自定义直播列表基地址（如 http://nas:34500），留空用 currentOrigin
+      iptvPlayToken: '',     // v5.3.31：XTE 播放访问令牌（后台 设置→播放地址鉴权 复制），列表/分片地址自动带 ?k=
       iptvLine: 'inner',     // 订阅线路：inner / ipv6 / frp
       iptvFavorites: [],     // 收藏的频道名称（持久化）
       iptvEpgUrl: '',        // v1.23.0：EPG 节目单地址（XMLTV），留空则从 M3U 头 x-tvg-url 读取
@@ -3230,7 +3255,21 @@ function loadSettings() {
       __bom = !!(b.length > 2 && b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF);
     } catch (_) {}
     try { fnosLog('error', 'settings', 'load.parse-fail', { err: String((e && e.message) || e).slice(0, 200), bom: __bom }); } catch (_) {}
-    raw = {};
+    // v5.4.45（工单 m03560）：解析失败先重试一次——瞬时半截/并发写导致的坏读在下一拍就正常，
+    // 直接回默认会让 activeSkin 等整份设置瞬断（皮肤掉 34px → 恢复 = 窗口抖动）。仍失败才回默认。
+    try {
+      let text2 = fs.readFileSync(SETTINGS_FILE, 'utf-8').trim();
+      if (text2.charCodeAt(0) === 0xFEFF) text2 = text2.slice(1).trim();
+      if (text2) {
+        const parsed2 = JSON.parse(text2);
+        if (parsed2 && parsed2.__enc__) {
+          const json2 = decryptString(parsed2.__enc__);
+          raw = json2 ? JSON.parse(json2) : {};
+        } else {
+          raw = parsed2 || {};
+        }
+      }
+    } catch (_) { raw = {}; }
   }
   raw = mergeHistoryStore(raw);
   cachedSettings = { ...defaultSettings(), ...raw };
@@ -3253,6 +3292,8 @@ function loadSettings() {
   const rawIptv = (raw.iptv && typeof raw.iptv === 'object') ? raw.iptv : {};
   cachedSettings.iptv = {
     iptvBaseUrl: typeof rawIptv.iptvBaseUrl === 'string' ? rawIptv.iptvBaseUrl : '',
+    // v5.3.31：XTE 播放令牌（裸 24 位 hex，或用户直接粘的 "…?k=xxx" 里的值）
+    iptvPlayToken: typeof rawIptv.iptvPlayToken === 'string' ? rawIptv.iptvPlayToken.trim() : '',
     iptvLine: rawIptv.iptvLine === 'ipv6' || rawIptv.iptvLine === 'frp' ? rawIptv.iptvLine : 'inner',
     iptvFavorites: Array.isArray(rawIptv.iptvFavorites) ? rawIptv.iptvFavorites.filter((x) => typeof x === 'string') : [],
     // v1.23.0：EPG 地址与直播缓存秒数
@@ -3303,12 +3344,19 @@ function __findSkinDir(name) {
 }
 
 // 标题栏皮肤：解析当前激活皮肤的 manifest，返回 { skinDir, skin }（skin 为 null 表示无皮肤）
+// v5.4.45（抖动根因修复，工单 m03560）：解析「瞬断」不再返回 null。此前 fs 抖动 / 半截 JSON /
+// readdir 异常等任何一环失败都会返回 skin:null，渲染层 --fnos-bar-h 立刻从皮肤高度掉回 34px、
+// 下一拍重取又恢复，整页（含自绘标题栏）随之 ±9px 反复跳（录屏 top 207↔198、bottom 778 恒定
+// 即此形态）。现在解析失败沿用上一次成功值（粘性），只有用户显式关皮肤（activeSkin 为空）
+// 或换皮成功才更新；日志加 sticky 标记便于回溯。
+let __lastGoodSkin45 = null;
 function resolveSkinConfig() {
   try {
     const s = loadSettings();
     const skinName = String((s && s.activeSkin) || '').trim();
     if (!skinName) {
       // v3.0.27：皮肤链路全量留痕 —— 冷启动拿不到皮肤时，先看这条是否 activeSkin 为空
+      __lastGoodSkin45 = null;
       let __dirs = -1;
       try { __dirs = fs.existsSync(SKINS_DIR) ? fs.readdirSync(SKINS_DIR).length : -1; } catch (_) {}
       try { fnosLog('info', 'skin', 'resolve.empty', { activeSkin: '', installedDirs: __dirs, skinsDir: String(SKINS_DIR || '').slice(-60) }); } catch (_) {}
@@ -3317,18 +3365,22 @@ function resolveSkinConfig() {
     const skinDir = __findSkinDir(skinName);
     if (!skinDir) {
       dlog('warn', 'skin.resolve', { name: skinName, hit: false });
-      try { fnosLog('warn', 'skin', 'resolve.miss', { name: String(skinName).slice(0, 120) }); } catch (_) {}
+      try { fnosLog('warn', 'skin', 'resolve.miss', { name: String(skinName).slice(0, 120), sticky: !!__lastGoodSkin45 }); } catch (_) {}
+      if (__lastGoodSkin45) return { skinDir: __lastGoodSkin45.skinDir, skin: __lastGoodSkin45.skin };
       return { skinDir: '', skin: null };
     }
     const skin = __readJsonLoose(path.join(skinDir, 'manifest.json'));
     if (!skin || typeof skin !== 'object' || !skin.titlebar) {
       dlog('warn', 'skin.resolve', { name: skinName, hit: true, manifest: false });
-      try { fnosLog('warn', 'skin', 'resolve.bad-manifest', { name: String(skinName).slice(0, 120), skinDir: String(skinDir).slice(-60) }); } catch (_) {}
+      try { fnosLog('warn', 'skin', 'resolve.bad-manifest', { name: String(skinName).slice(0, 120), skinDir: String(skinDir).slice(-60), sticky: !!__lastGoodSkin45 }); } catch (_) {}
+      if (__lastGoodSkin45) return { skinDir: __lastGoodSkin45.skinDir, skin: __lastGoodSkin45.skin };
       return { skinDir: '', skin: null };
     }
+    __lastGoodSkin45 = { skinDir, skin };
     try { fnosLog('info', 'skin', 'resolve.ok', { name: String(skinName).slice(0, 80), hasBg: !!(skin.titlebar && skin.titlebar.background), height: Number(skin.titlebar && skin.titlebar.height) || 34 }); } catch (_) {}
     return { skinDir, skin };
   } catch (_) {
+    if (__lastGoodSkin45) return { skinDir: __lastGoodSkin45.skinDir, skin: __lastGoodSkin45.skin };
     return { skinDir: '', skin: null };
   }
 }
@@ -3896,6 +3948,19 @@ async function __diagHandle(action, params) {
       else throw new Error('unknown op: ' + op);
       await new Promise((r) => setTimeout(r, 400));
       ret = { winId: w.id, op, before, after: (w.isDestroyed() ? { destroyed: true } : __mkWinState(w)) };
+    } else if (act === 'iptvlist') {
+      // v5.3.31：直播列表自检（回环 /diag 专用），用于验证 XTE 令牌是否透传成功
+      const line = ['inner', 'ipv6', 'frp', 'all'].includes(String(p.line || '')) ? String(p.line) : 'inner';
+      const r = await fetchIptvPlaylist(line);
+      const chans = parseM3uChannels(r.text, r.baseUrl);
+      const first = chans && chans[0] ? String(chans[0].url || '') : '';
+      ret = {
+        ok: true, line, base: r.baseUrl, bytes: String(r.text || '').length,
+        count: Array.isArray(chans) ? chans.length : 0,
+        token: getIptvPlayToken() ? (getIptvPlayToken().slice(0, 6) + '**') : '(none)',
+        firstHasKey: /[?&]k=/.test(first),
+        first: first.replace(/([?&]k=)[^&]+/, '$1**').slice(0, 120),
+      };
     } else if (act === 'mpv') {
       const list = [];
       try {
@@ -4234,9 +4299,11 @@ ipcMain.on('window-maximize', (e) => {
     __toggleMaxWin(w);
   } catch (_) {}
 });
-ipcMain.on('window-close', (e) => {
+ipcMain.on('window-close', (e, payload) => {
   try {
     const w = hostWindowFromSender(e && e.sender);
+    // v5.3.48：Shift+点 ✕ = 真正关闭（普通点 ✕ 在应用窗上会隐藏到托盘）
+    try { if (w && payload && payload.force) w.__fnAllowClose = true; } catch (_) {}
     try {
       const b = (w && !w.isDestroyed()) ? w.getBounds() : null;
       fnosLog('info', 'window', 'ctl.close win=' + (w ? w.id : -1) + ' bounds=' + (b ? [b.x, b.y, b.width, b.height].join(',') : '-') + ' max=' + (w && !w.isDestroyed() ? (w.isMaximized() ? 1 : 0) : '-'));
@@ -5381,6 +5448,19 @@ function rewriteUrl(url) {
         const prefix = u.origin + match.replace(/\/+$/, '');
         return joinRewriteBase(replace, rewritten.slice(prefix.length));
       }
+      // v5.3.21：带路径的完整 URL 规则只做「前缀替换」语义。
+      //   下面是 5)/6) 的历史兜底（为 Docker「外网IP+内网端口」而写），
+      //   它们会把 match 拆成 host+port 再比较，若 match 自带路径就会误伤
+      //   同一 host:port 上的所有其他应用——实测把
+      //   http://nas:5666/app/trim-openclaw/chat/main 配成 https://nas:5667/... 后，
+      //   DSH 的 http://nas:5666/app/fn-deepseek-harness 也被拼成
+      //   https://nas:5667/app/trim-openclaw/chat/main/app/fn-deepseek-harness
+      //   （表现为「打开 DSH 变成 OpenClaw」「DSH 上传附件失败」）。
+      if (/^https?:\/\//i.test(match)) {
+        let __mPath21 = '';
+        try { __mPath21 = new URL(match).pathname || ''; } catch (_) { __mPath21 = ''; }
+        if (__mPath21 && __mPath21 !== '/') continue;
+      }
       // 5) 端口映射：URL 主机已是 replace 的主机、但端口仍是 match 的端口。
       //    v1.70.0：飞牛主页点击 Docker 应用时生成的地址常为"外网IP+内网端口"
       //    （如 http://121.40.186.165:3000/），与用户配置的内网规则（如
@@ -5401,7 +5481,7 @@ function rewriteUrl(url) {
         if (mPort && mHost &&
             u.hostname.toLowerCase() === rUrl.hostname.toLowerCase() &&
             u.port === mPort) {
-          return joinRewriteBase(replace, rewritten.slice(u.origin.length));
+          return joinRewriteBase(rUrl.origin, rewritten.slice(u.origin.length));
         }
       } catch (_) {}
       // 6) v4.0.37（用户反馈「点容器链接打开的是 公网IP:8080，超时」）：
@@ -5422,7 +5502,7 @@ function rewriteUrl(url) {
         }
         if (mPort37 && u.port === mPort37 && __knownHosts37.has(u.hostname.toLowerCase()) &&
             u.hostname.toLowerCase() !== String(mHost37 || '').toLowerCase()) {
-          const __to37 = joinRewriteBase(replace, rewritten.slice(u.origin.length));
+          const __to37 = joinRewriteBase(__mu37.origin, rewritten.slice(u.origin.length));
           try { require('./logger.js').log('info', 'net', 'url.rewrite.known-host37', { params: { from: String(rewritten).slice(0, 140), to: String(__to37).slice(0, 140), rule: match + ' → ' + replace } }, __RUN_MODE); } catch (_) {}
           return __to37;
         }
@@ -5441,7 +5521,12 @@ function saveSettings(patch) {
     // 上次服务器/登录状态丢失"。设置中仅含服务器地址等非敏感信息（不含密码，
     // NAS 登录态保存在各自 partition 的 Cookie 中），明文更可靠且可移植。
     const payload = JSON.stringify(cachedSettings);
-    fs.writeFileSync(SETTINGS_FILE, payload, { mode: 0o600 });
+    // v5.4.45（工单 m03560）：原子写（tmp + rename）。直接覆写在进程被杀/磁盘抖动时会留下
+    // 半截 JSON，下次启动 JSON.parse 失败整份设置回默认 —— activeSkin 丢失即皮肤掉、
+    // --fnos-bar-h 翻转，正是窗口 9px 抖动的成因之一。
+    const __tmp = SETTINGS_FILE + '.tmp';
+    fs.writeFileSync(__tmp, payload, { mode: 0o600 });
+    fs.renameSync(__tmp, SETTINGS_FILE);
   } catch (e) { console.warn('saveSettings error', e); }
 }
 
@@ -5887,6 +5972,53 @@ function fnosReferrerFor(u) {
 function getNasUA() {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 }
+// v5.3.42（用户要求「改请求头试试」）：Google / YouTube 系站点按「真 Chrome」上报 UA 与客户端提示。
+// 背景：YouTube 登录页在 webview 里恒被 Google 判「此浏览器或应用可能不安全」。UA 字符串本身已是
+// 干净 Chrome，但 Sec-CH-UA（客户端提示）由 Chromium 自动生成、会带 Electron 品牌；且 http 源下
+// navigator.userAgentData 根本不暴露 —— 两处一起补齐才和真 Chrome 对得上。
+const __GCHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const __GCHROME_UA_RE = /(^|\.)(google\.com|googleapis\.com|gstatic\.com|googleusercontent\.com|googlevideo\.com|googletagmanager\.com|google-analytics\.com|youtube\.com|youtu\.be|ytimg\.com|ggpht\.com)$/i;
+function __isGoogleHost(u) {
+  try { return __GCHROME_UA_RE.test(new URL(String(u || '')).hostname); } catch (_) { return false; }
+}
+let __gfixLogged = 0;
+let __gfixHdrLogged = 0;
+function __gfixHeaders(h) {
+  const o = h || {};
+  try {
+    for (const k of Object.keys(o)) { if (/^sec-ch-ua/i.test(k)) delete o[k]; }
+    delete o['user-agent'];
+    o['User-Agent'] = __GCHROME_UA;
+    o['Sec-CH-UA'] = '"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"';
+    o['Sec-CH-UA-Mobile'] = '?0';
+    o['Sec-CH-UA-Platform'] = '"Windows"';
+    o['Sec-CH-UA-Full-Version-List'] = '"Chromium";v="131.0.0.0", "Not_A Brand";v="24.0.0.0", "Google Chrome";v="131.0.0.0"';
+    o['Sec-CH-UA-Arch'] = '"x86"';
+    o['Sec-CH-UA-Bitness'] = '"64"';
+    o['Sec-CH-UA-Model'] = '""';
+    o['Sec-CH-UA-Platform-Version'] = '"15.0.0"';
+    o['Sec-CH-UA-WoW64'] = '?0';
+  } catch (_) {}
+  return o;
+}
+// 页面世界补 navigator.userAgentData / userAgent / webdriver（executeJavaScript 跑主世界）
+const __GCHROME_PAGE_JS = '(function(){try{' +
+  'var B=[{brand:"Chromium",version:"131"},{brand:"Not_A Brand",version:"24"},{brand:"Google Chrome",version:"131"}];' +
+  'var FL=B.map(function(x){return {brand:x.brand,version:x.version+".0.0.0"};});' +
+  'var UAD={brands:B,mobile:false,platform:"Windows",getHighEntropyValues:function(){return Promise.resolve({architecture:"x86",bitness:"64",brands:B,fullVersionList:FL,mobile:false,model:"",platform:"Windows",platformVersion:"15.0.0",uaFullVersion:"131.0.0.0",wow64:false});}};' +
+  'try{Object.defineProperty(Navigator.prototype,"userAgentData",{get:function(){return UAD;},configurable:true});}catch(_){}' +
+  'try{Object.defineProperty(Navigator.prototype,"userAgent",{get:function(){return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";},configurable:true});}catch(_){}' +
+  'try{Object.defineProperty(Navigator.prototype,"webdriver",{get:function(){return false;},configurable:true});}catch(_){}' +
+  '}catch(_){}})()';
+function __gfixPage(contents) {
+  try {
+    if (!contents || contents.isDestroyed()) return;
+    const u = String(contents.getURL() || '');
+    if (!__isGoogleHost(u)) return;
+    contents.executeJavaScript(__GCHROME_PAGE_JS).catch(() => {});
+    if (__gfixLogged < 3) { __gfixLogged++; try { dlog && dlog('info', 'gfix', 'page.shim', { host: (new URL(u)).hostname, url: u.slice(0, 90) }, __RUN_MODE); } catch (_) {} }
+  } catch (_) {}
+}
 // v3.0.49（用户反馈：本机开代理后 DDNS / IPv6 地址登录不了飞牛，局域网地址也受影响）：
 // v3.0.48 把 NAS 域名并进了 --proxy-bypass-list 启动开关，用户机器上实测仍被系统代理接管。
 // 原因：Windows 上 Chromium 的代理配置来自系统（ProxyConfigServiceWin），命令行的
@@ -5988,6 +6120,47 @@ function relaxCookiePolicy(ses) {
   try { if (ses.cookies && typeof ses.cookies.flushStorageData === 'function') ses.cookies.flushStorageData().catch(() => {}); } catch (_) {}
 }
 
+
+// v5.3.20（用户工单：URL 重写规则把地址改成该端口并不提供的协议后，页面只报
+// 「ERR_TOO_MANY_REDIRECTS 未知错误」）——给重写加两道闸，任何规则写错都不至于把窗口
+// 拖进死循环：
+//   ① 同一个 URL 在 15s 内被重写重定向超过 4 次 → 认定回环，放弃重写（让服务端自然报错）；
+//   ② 单个窗口 5s 内重写超过 40 次（URL 一路增长的那种循环也算）→ 熔断 10s。
+const __rwSeen = new Map();
+let __rwBurst = { n: 0, since: Date.now(), until: 0 };
+function __rwGuard(u, wcId) {
+  try {
+    const mapped = rewriteUrl(u);
+    if (!mapped || mapped === u) return '';
+    const now = Date.now();
+    if (now < __rwBurst.until) return '';
+    if (now - __rwBurst.since > 5000) { __rwBurst = { n: 0, since: now, until: 0 }; }
+    __rwBurst.n += 1;
+    if (__rwBurst.n > 40) {
+      __rwBurst = { n: 0, since: now, until: now + 10000 };
+      try { dlog('warn', 'rewrite.burst', { wcId: wcId || 0, url: String(u).slice(0, 160), to: String(mapped).slice(0, 160) }); } catch (_) {}
+      return '';
+    }
+    const k = String(u);
+    const rec = __rwSeen.get(k);
+    if (rec && now - rec.t < 15000) {
+      rec.n += 1; rec.t = now;
+      if (rec.n > 4) {
+        try { dlog('warn', 'rewrite.loop-stop', { wcId: wcId || 0, url: k.slice(0, 160), to: String(mapped).slice(0, 160), n: rec.n }); } catch (_) {}
+        return '';
+      }
+    } else {
+      __rwSeen.set(k, { n: 1, t: now });
+      if (__rwSeen.size > 400) {
+        const del = [];
+        for (const [kk, vv] of __rwSeen) { if (now - vv.t > 20000) del.push(kk); }
+        for (const kk of del) __rwSeen.delete(kk);
+      }
+    }
+    return mapped;
+  } catch (_) { return ''; }
+}
+
 // v1.15.0：统一的 onBeforeRequest 监听。Electron 每个 session 的 webRequest
 // 同一事件只保留最后一个 listener，因此必须用"同一个稳定函数引用"注册。
 // v1.17.7：IPTV 代理重定向已移除，这里只保留 CORS OPTIONS 放行 + URL 映射重写。
@@ -6001,7 +6174,7 @@ function onBeforeRequestHandler(details, callback) {
       }
     }
     // 2) URL 重写（外网端口/域名映射）
-    const mapped = rewriteUrl(u);
+    const mapped = __rwGuard(u, details.webContentsId);
     if (mapped && mapped !== u) {
       return callback({ redirectURL: mapped });
     }
@@ -6123,10 +6296,20 @@ function installCorsBypass(ses) {
   // 2) onBeforeSendHeaders：透传原始请求头；执行 URL 映射重写。
   //    v1.17.7：IPTV m3u8 本地代理重定向已移除，飞牛影视请求直连 FPK 服务端。
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    // v5.3.42：Google 系站点的客户端提示对齐真 Chrome（详见 __gfixHeaders 注释）
+    try {
+      if (__isGoogleHost(details.url)) {
+        details.requestHeaders = __gfixHeaders(details.requestHeaders);
+        if (__gfixHdrLogged < 3) {
+          __gfixHdrLogged++;
+          try { dlog && dlog('info', 'gfix', 'hdr', { host: new URL(details.url).hostname, ua: String(details.requestHeaders['User-Agent'] || '').slice(0, 46), ch: String(details.requestHeaders['Sec-CH-UA'] || '') }, __RUN_MODE); } catch (_) {}
+        }
+      }
+    } catch (_) {}
     try {
       if (details.method === 'GET') {
         const u = details.url || '';
-        const mapped = rewriteUrl(u);
+        const mapped = __rwGuard(u, details.webContentsId);
         if (mapped && mapped !== u) {
           return callback({ redirectURL: mapped, requestHeaders: details.requestHeaders });
         }
@@ -6282,8 +6465,11 @@ function installDownloadTracker(ses) {
     const tmpPath = path.join(app.getPath('temp'), tmpName);
     try { item.setSavePath(tmpPath); } catch (_) {}
 
-    // 3) 同步暂停，防止对话框还没弹出就已经开始写盘
-    try { item.pause(); } catch (_) {}
+    // 3) v5.3.30：**不再 pause**。真机实证（2026-12-03，两个不同来源都复现）：
+    //    在 will-download 里先 pause() 再等用户选完路径 resume()，Electron 44 的下载会永久停在
+    //    0 字节（进度窗 0% · 0 KB/s），文件永远下不来。改成让它自己往 .part 里写，用户选完路径后
+    //    直接把 .part 改名到目标位置；用户在保存框里取消才 cancel()。
+    try { require('./logger.js').log('info', 'download', 'download.start', { params: { file: String(item.getFilename() || '').slice(0, 120), total: item.getTotalBytes(), url: String(item.getURL() || '').slice(0, 160) } }, __RUN_MODE); } catch (_) {}
 
     // 4) 异步弹我们自己的保存对话框
     setImmediate(() => handleUserSaveDialog(item, tmpPath));
@@ -6321,15 +6507,35 @@ async function handleUserSaveDialog(item, tmpPath) {
     return;
   }
 
-  // 用户点了保存 → 立刻显示进度窗口（在 resume 之前），再开始下载到 tmp；
-  // 下载完成后 onDone 里把 tmp rename 到 finalPath。
+  // 用户点了保存。v5.3.30：下载此刻可能已经在后台往 .part 里写（不再 pause），
+  // 所以要先看状态——已经完成就直接落盘，别再去等一个永远不会再来的 done 事件。
+  let __st30 = '';
+  try { __st30 = String(item.getState() || ''); } catch (_) {}
+  if (__st30 === 'completed') {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        try { if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath); } catch (_) {}
+        try { fs.renameSync(tmpPath, finalPath); } catch (_) { fs.copyFileSync(tmpPath, finalPath); try { fs.unlinkSync(tmpPath); } catch (_) {} }
+      }
+      require('./logger.js').log('info', 'download', 'download.done-before-dialog', { params: { file: String(fname || '').slice(0, 120), to: String(finalPath).slice(0, 160) } }, __RUN_MODE);
+    } catch (e) {
+      console.error('finalize before progress failed', e);
+    }
+    try { shell.showItemInFolder(finalPath); } catch (_) {}
+    return;
+  }
+  if (__st30 === 'cancelled' || __st30 === 'interrupted') {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+    try { require('./logger.js').log('warn', 'download', 'download.dead-before-dialog', { params: { file: String(fname || '').slice(0, 120), state: __st30 } }, __RUN_MODE); } catch (_) {}
+    return;
+  }
   try {
     showDownloadProgress(item, finalPath, tmpPath);
   } catch (e) {
     // 进度窗口创建失败也不能让下载挂起：直接恢复下载并记录日志
     console.error('showDownloadProgress failed', e);
   }
-  try { item.resume(); } catch (_) {}
+  try { if (item.canResume()) item.resume(); } catch (_) {}
 }
 
 function showDownloadProgress(item, finalPath, tmpPath) {
@@ -6450,6 +6656,22 @@ function showDownloadProgress(item, finalPath, tmpPath) {
     }
   });
 
+  // v5.3.30：停滞看门狗——8s/16s 还没收到任何字节就再 resume 一次并留痕，方便下次定位
+  try {
+    [8000, 16000].forEach((ms) => {
+      setTimeout(() => {
+        try {
+          if (closed || !item || item.isDestroyed && item.isDestroyed()) return;
+          const rec = item.getReceivedBytes ? item.getReceivedBytes() : -1;
+          const st = String(item.getState ? item.getState() : '');
+          if (rec === 0 && st === 'progressing') {
+            try { item.resume(); } catch (_) {}
+            try { require('./logger.js').log('warn', 'download', 'download.stall-resume', { params: { file: String(fname || '').slice(0, 120), at: ms } }, __RUN_MODE); } catch (_) {}
+          }
+        } catch (_) {}
+      }, ms);
+    });
+  } catch (_) {}
   let lastTrayUpdate = 0;
   // v1.10.4: 手动计算下载速度，避免 Electron getCurrentBytesPerSecond 在某些环境下返回异常值
   const SPEED_WINDOW_MS = 3000; // 3 秒滑动窗口
@@ -8052,6 +8274,16 @@ function __rebindToCurrentOrigin(u) {
     const live = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '');
     if (!/^https?:/i.test(live)) return String(u);
     const lu = new URL(live); const pu = new URL(String(u));
+    // v5.3.12（抖音跳主页面根治）：重绑只允许「同一台 NAS / 已登记账号」的地址。
+    // 以前对任意 URL 都换成当前 NAS origin，导致 https://www.douyin.com/?recommend=1
+    // 被改成 http://<nas>:5666/?recommend=1（= 飞牛主页面）。第三方站点一律原样返回。
+    const srcHost = String(pu.hostname || '').toLowerCase();
+    const liveHost = String(lu.hostname || '').toLowerCase();
+    let allowed = !!srcHost && srcHost === liveHost;
+    if (!allowed) {
+      try { allowed = __launchKnownAccountHosts().indexOf(srcHost) >= 0; } catch (_) {}
+    }
+    if (!allowed) return String(u);
     return lu.protocol + '//' + lu.host + (pu.pathname || '/') + (pu.search || '') + (pu.hash || '');
   } catch (_) { return String(u); }
 }
@@ -8129,10 +8361,20 @@ function __resolveAppEntry(rawUrl, appId) {
       try { const pu = new URL(c.url); host = pu.hostname; port = pu.port || ''; } catch (_) {}
       const live = (() => { try { const lu = new URL(String(__liveOriginBase() || '')); return { host: lu.hostname, port: lu.port || '' }; } catch (_) { return { host: '', port: '' }; } })();
       // v4.0.63：候选 host 属于「已登记的其他账号」→ 一律丢弃（跨账号地址在本机必然不可达）
+      // v5.4.31：活跃账号的 host 不丢——它可能与 live origin 不同（如 origin 是远程域名
+      // atp2025.fnos.net，活跃账号走 Tailscale 100.106.124.125），此时应用地址在活跃 host 上才可达。
       try {
         if (host && live.host && host !== live.host && __launchKnownAccountHosts().indexOf(host) >= 0) {
-          drops.push({ url: c.url, reason: 'other-account-host' });
-          continue;
+          let __actHost5431 = '';
+          try {
+            const __accs5431 = (loadSettings() || {}).accounts || [];
+            const __a5431 = __accs5431.find(function (x) { return x && (x.isActive === true || x.active === true) && x.origin; });
+            if (__a5431) { let __o5431 = String(__a5431.origin).trim(); if (!/^https?:/i.test(__o5431)) __o5431 = 'http://' + __o5431; __actHost5431 = String(new URL(__o5431).hostname || '').toLowerCase(); }
+          } catch (_) {}
+          if (!__actHost5431 || host !== __actHost5431) {
+            drops.push({ url: c.url, reason: 'other-account-host' });
+            continue;
+          }
         }
       } catch (_) {}
       // 禁止：NAS 内置路径但 host/port 与当前账号不一致（必然拒连）
@@ -8156,6 +8398,177 @@ function __resolveAppEntry(rawUrl, appId) {
     try { require('./logger.js').log('warn', 'launch', 'resolve.v2.err', { params: { err: String(e && e.message || e) } }, __RUN_MODE); } catch (_) {}
   }
   return out;
+}
+
+// v5.3.22：NAS 会话失效自愈。
+// 背景：fnOS 的 5666 对 /app/* 在没有有效登录会话时返回 HTTP 200 + 纯文本「invalid token」（13 字节），
+// 应用窗里就只剩这几个字（2026-11-28 单位机 DSH 实锤），用户只能重启客户端。这里检测到该正文后，
+// 借 keep-login 的票据用隐藏窗重走一次登录（同 partition，fnOS 前端会用 localStorage 的 fnos-Secret
+// 自动登录），拿到新 cookie 再 reload 本窗；仍然失败则给出明确提示，不再干放着几个字。
+const __FN_SESS_HEAL = { running: false, lastAt: 0, tries: 0 };
+const __FN_SESS_BODY_JS = '(function(){try{var t=document.body?String(document.body.innerText||""):"";return String(t).replace(/\\s+/g," ").trim().slice(0,80)}catch(_){return ""}})()';
+function __sessHealNotice(win, text, opts) {
+  try {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    const o = opts || {};
+    const safe = String(text || '').replace(/[\\'\\\\<>]/g, '');
+    const loginUrl = String(o.loginUrl || '');
+    const retry = o.retry ? 1 : 0;
+    const js = '(function(t,lu,rt){try{var d=document.body||document.documentElement;'
+      + 'try{d.style.cssText="margin:0;background:#0d1220;min-height:100vh"}catch(_){}'
+      + 'd.innerHTML="";var w=document.createElement("div");'
+      + 'w.setAttribute("style","box-sizing:border-box;max-width:560px;margin:12vh auto 0;padding:26px 30px;'
+      + 'border-radius:16px;background:rgba(20,26,44,.92);color:#e8ecf7;'
+      + 'font:15px/1.7 system-ui,Segoe UI,sans-serif;border:1px solid rgba(255,255,255,.12)");'
+      + 'var h=document.createElement("div");h.setAttribute("style","font-size:17px;font-weight:600;margin-bottom:8px");'
+      + 'h.textContent="NAS 登录已失效";var p=document.createElement("div");'
+      + 'p.setAttribute("style","opacity:.82");p.textContent=t;w.appendChild(h);w.appendChild(p);'
+      + 'if(lu){var a=document.createElement("a");a.textContent="重新登录 NAS";'
+      + 'a.setAttribute("style","display:inline-block;margin:16px 12px 0 0;padding:9px 22px;border-radius:10px;'
+      + 'background:#2f6bff;color:#fff;text-decoration:none;font-weight:600;cursor:pointer");a.href=lu;w.appendChild(a)}'
+      + 'if(rt){var b=document.createElement("button");b.textContent="重试";'
+      + 'b.setAttribute("style","margin-top:16px;padding:9px 22px;border-radius:10px;background:transparent;'
+      + 'color:#cfd8ea;border:1px solid rgba(255,255,255,.28);font:inherit;cursor:pointer");'
+      + 'b.onclick=function(){try{location.reload()}catch(_){}};w.appendChild(b)}'
+      + 'd.appendChild(w)}catch(_){}})('
+      + JSON.stringify(safe) + ',' + JSON.stringify(loginUrl) + ',' + String(retry) + ');';
+    win.webContents.executeJavaScript(js).catch(() => {});
+  } catch (_) {}
+}
+function __sessHealWatch(win, url) {
+  try {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    if (win.__fnSessWatch) return;
+    const ses = win.webContents.session;
+    let origin = '';
+    try { origin = new URL(url).origin; } catch (_) { return; }
+    if (!/^https?:/i.test(origin)) return;
+    let ticks = 0;
+    win.__fnSessWatch = setInterval(async () => {
+      ticks += 1;
+      if (ticks > 200) { try { clearInterval(win.__fnSessWatch); } catch (_) {} win.__fnSessWatch = null; return; }
+      if (!win || win.isDestroyed() || win.webContents.isDestroyed()) { try { clearInterval(win.__fnSessWatch); } catch (_) {} win.__fnSessWatch = null; return; }
+      let osrt = '';
+      try { const list = await ses.cookies.get({ url: origin }); const c = (list || []).find((x) => x && x.name === 'osrt'); osrt = c ? String(c.value || '') : ''; } catch (_) {}
+      if (!osrt) return;
+      try { clearInterval(win.__fnSessWatch); } catch (_) {}
+      win.__fnSessWatch = null;
+      try { require('./logger.js').log('info', 'appwin', 'appwin.sess-watch.recover', { params: { winId: win.id, url: String(url).slice(0, 140), ticks } }, __RUN_MODE); } catch (_) {}
+      try { win.loadURL(url, { userAgent: getNasUA() }).catch(() => {}); } catch (_) {}
+    }, 3000);
+    try { win.on('closed', () => { try { clearInterval(win.__fnSessWatch); } catch (_) {} win.__fnSessWatch = null; }); } catch (_) {}
+  } catch (_) {}
+}
+async function __sessHealRun(win, url) {
+  const now = Date.now();
+  try {
+    if (__FN_SESS_HEAL.running) return;
+    if (now - __FN_SESS_HEAL.lastAt < 8000) return;
+    let origin = '';
+    try { origin = new URL(url).origin; } catch (_) { return; }
+    if (!/^https?:/i.test(origin)) return;
+    const loginPage = origin + '/v/login';
+    if (__FN_SESS_HEAL.tries >= 2) {
+      __sessHealNotice(win, '自动重新登录没有成功。请点下面的按钮重新登录 NAS（登录完成后本窗口会自动回到应用）。', { loginUrl: loginPage, retry: true });
+      __sessHealWatch(win, url);
+      return;
+    }
+    __FN_SESS_HEAL.running = true;
+    __FN_SESS_HEAL.lastAt = now;
+    __FN_SESS_HEAL.tries += 1;
+    const ses = win.webContents.session;
+    const readOsrt = async () => {
+      try { const list = await ses.cookies.get({ url: origin }); const c = (list || []).find((x) => x && x.name === 'osrt'); return c ? String(c.value || '') : ''; } catch (_) { return ''; }
+    };
+    const before = await readOsrt();
+    try { require('./logger.js').log('warn', 'appwin', 'appwin.sess-heal.start', { params: { winId: win.id, url: String(url).slice(0, 140), try: __FN_SESS_HEAL.tries, hadOsrt: before ? 1 : 0 } }, __RUN_MODE); } catch (_) {}
+    __sessHealNotice(win, '正在尝试自动续期登录，请稍候…');
+    let hidden = null;
+    let ok = false;
+    try {
+      hidden = new BrowserWindow({ show: false, width: 800, height: 600, skipTaskbar: true, webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        session: ses, contextIsolation: true, nodeIntegration: false,
+        sandbox: false, webSecurity: true, spellcheck: false, backgroundThrottling: false,
+      } });
+      try { hidden.webContents.setAudioMuted(true); } catch (_) {}
+      try { await hidden.loadURL(origin + '/v', { userAgent: getNasUA() }); } catch (_) {}
+      // 首页 SPA 若能用 os-keep-login / fnos-Secret 自动登录取到新 cookie（best-effort，最多等 8s）
+      for (let i = 0; i < 16; i += 1) {
+        await new Promise((r) => setTimeout(r, 500));
+        const cur = await readOsrt();
+        if (cur && cur !== before) { ok = true; break; }
+      }
+    } catch (_) {} finally {
+      try { if (hidden && !hidden.isDestroyed()) hidden.destroy(); } catch (_) {}
+    }
+    try {
+      if (ok) {
+        __FN_SESS_HEAL.tries = 0;
+        try { require('./logger.js').log('info', 'appwin', 'appwin.sess-heal.ok', { params: { winId: win.id, url: String(url).slice(0, 140) } }, __RUN_MODE); } catch (_) {}
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) { try { win.loadURL(url, { userAgent: getNasUA() }).catch(() => {}); } catch (_) {} }
+      } else {
+        try { require('./logger.js').log('warn', 'appwin', 'appwin.sess-heal.fail', { params: { winId: win.id, url: String(url).slice(0, 140) } }, __RUN_MODE); } catch (_) {}
+        __sessHealNotice(win, '自动重新登录没有成功（NAS 未返回新的会话）。请点下面的按钮重新登录 NAS（登录完成后本窗口会自动回到应用）。', { loginUrl: loginPage, retry: true });
+        __sessHealWatch(win, url);
+      }
+    } catch (_) {}
+  } catch (_) {
+  } finally {
+    __FN_SESS_HEAL.running = false;
+  }
+}
+try { app.on('browser-window-created', () => { try { __sessLoginRecover(); } catch (_) {} }); } catch (_) {}
+let __sessLoginTimer = null;
+let __sessOsrtPrev = false;
+// v5.3.23：任意窗口在登录页时，每 3s 看一次 osrt；一旦用户登录成功，
+// 把所有仍停在登录页的窗口带回原处（主窗回桌面、应用窗回应用地址）。
+function __sessLoginRecover() {
+  try {
+    if (__sessLoginTimer) return;
+    __sessLoginTimer = setInterval(async () => {
+      try {
+        const RE_LOGIN = /\/(v\/)?login(\?|$)/i;
+        const wins = BrowserWindow.getAllWindows().filter((w) => {
+          try { return w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed() && RE_LOGIN.test(String(w.webContents.getURL() || '')); } catch (_) { return false; }
+        });
+        if (!wins.length) return;
+        let origin = '';
+        try { origin = new URL(String(wins[0].webContents.getURL())).origin; } catch (_) { return; }
+        if (!/^https?:/i.test(origin)) return;
+        let has = false;
+        try { const list = await wins[0].webContents.session.cookies.get({ url: origin }); has = (list || []).some((c) => c && c.name === 'osrt'); } catch (_) {}
+        // 只在「osrt 从无到有」这一次做归位，避免假 cookie / 服务端再次判失效时来回跳
+        const __transit = has && !__sessOsrtPrev;
+        __sessOsrtPrev = has;
+        if (!__transit) return;
+        for (const w of wins) {
+          let target = '';
+          try {
+            const __app = String(w.__fnAppUrl || '');
+            const __isMain = /main/i.test(String(typeof w.__fnTag === 'string' ? w.__fnTag : ''));
+            target = __app || (__isMain ? (origin + '/') : '');
+          } catch (_) { target = ''; }
+          // 应用窗且不知道原应用地址 → 宁可不搬（搬去桌面反而把用户带错地方）
+          if (!target) continue;
+          try { if (RE_LOGIN.test(String(w.webContents.getURL() || ''))) w.loadURL(target, { userAgent: getNasUA() }).catch(() => {}); } catch (_) {}
+          try { require('./logger.js').log('info', 'appwin', 'appwin.login-recover', { params: { winId: w.id, to: String(target).slice(0, 120) } }, __RUN_MODE); } catch (_) {}
+        }
+      } catch (_) {}
+    }, 3000);
+  } catch (_) {}
+}
+function __sessHealProbe(win, url) {
+  try {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.executeJavaScript(__FN_SESS_BODY_JS).then((body) => {
+      const txt = String(body || '').trim();
+      if (!txt || txt.length > 40) return;
+      if (!/^invalid token$/i.test(txt)) return;
+      try { require('./logger.js').log('warn', 'appwin', 'appwin.sess-heal.detect', { params: { winId: win.id, url: String(url || '').slice(0, 140), body: txt } }, __RUN_MODE); } catch (_) {}
+      __sessHealRun(win, String(url || win.webContents.getURL() || ''));
+    }).catch(() => {});
+  } catch (_) {}
 }
 
 function __appLoadTarget(win, url, embedStyle, loadOpts) {
@@ -8226,6 +8639,149 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
       }
     }
   } catch (_) {}
+  // v5.3.9（用户反馈：PC 客户端里「抖音」点了跳到飞牛主页面）——
+  // 通用规则：第三方 FPK 应用如果 path 就是 '/'（= 它自己就是一个独立服务，挂在 <host>:<port>），
+  // 那么 /appview?anchor=<name> 或「桌面根」都不是它的正确入口，要改写成 http://<host>:<port>/。
+  // 与上面 iconmgr 的硬编码同理，但这里查 FPK 清单（优先内存，其次磁盘缓存），只认 path=='/' 的条目，
+  // 避免影响 百度网盘 这类有真实 path 的应用。
+  try {
+    const __m39 = /\/appview\?anchor=([^&#]+)/i.exec(String(url || ''));
+    let __id39 = '';
+    if (__m39) {
+      try { __id39 = decodeURIComponent(__m39[1]); } catch (_) { __id39 = __m39[1]; }
+    } else {
+      const __base39 = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+      const __cur39 = String(url || '').replace(/\/+$/, '');
+      if (__base39 && __cur39 === __base39) {
+        __id39 = String((loadOpts && loadOpts.appId) || (win && win.__fnAppId) || '');
+      }
+    }
+    // v5.3.11：SPA 在桌面里打开第三方 FPK（如抖音）时会带上它的查询串（?recommend=1），
+    // 但会把 host:port 塌成 NAS origin → 落到飞牛主页面。这里把「NAS 根 + 查询串」也认出来，
+    // 按 FPK 的 port 还原成 host:port + 原 pathname/search。
+    if (!__id39) {
+      try {
+        const __live40 = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+        const __cur40 = String(url || '');
+        if (__live40 && __cur40.indexOf(__live40) === 0) {
+          const __rest40 = __cur40.slice(__live40.length);
+          if (/^\/?(\?|#|$)/.test(__rest40)) {
+            __id39 = String((loadOpts && loadOpts.appId) || (win && win.__fnAppId) || '');
+            try { win.__fnRebaseRest = __rest40 || '/'; } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    if (__id39) {
+      let __list39 = Array.isArray(__fpkApps) && __fpkApps.length ? __fpkApps : null;
+      if (!__list39) { try { __list39 = __loadFpkAppsCache() || []; } catch (_) { __list39 = []; } }
+      const __hit39 = (__list39 || []).find((a) => a && String(a.name || '').toLowerCase() === String(__id39).toLowerCase());
+      const __port39 = __hit39 && String(__hit39.port || '');
+      const __path39 = __hit39 && String(__hit39.path || '');
+      if (__hit39 && __path39 === '/' && /^\d+$/.test(__port39)) {
+        const __live39 = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+        if (/^https?:/i.test(__live39)) {
+          const __u39 = new URL(__live39);
+          __u39.port = __port39;
+          let __rest39 = '/';
+          try { if (win && win.__fnRebaseRest) __rest39 = String(win.__fnRebaseRest); } catch (_) {}
+          if (!/^\//.test(__rest39)) __rest39 = '/' + __rest39;
+          const __to39 = __u39.origin + __rest39;
+          if (__to39 !== String(url || '')) {
+            try { require('./logger.js').log('info', 'appwin', 'standalone39', { params: { app: __id39, from: String(url || '').slice(0, 120), to: __to39 } }, __RUN_MODE); } catch (_) {}
+            url = __to39;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  // v5.3.13（用户定稿：点抖音图标直接开真抖音窗口）——
+  // 抖音 FPK 自带「这个客户端不让脚本自动开窗口」的引导页，用户要求跳过它，
+  // 点图标即进入抖音官网（登录/播放都正常）。这里做确定性映射，其余应用不受影响。
+  try {
+    const __m39d = /\/appview\?anchor=([^&#]+)/i.exec(String(url || ''));
+    let __idD = '';
+    if (__m39d) { try { __idD = decodeURIComponent(__m39d[1]); } catch (_) { __idD = __m39d[1]; } }
+    if (!__idD) { try { __idD = String((loadOpts && loadOpts.appId) || (win && win.__fnAppId) || ''); } catch (_) {} }
+    __idD = String(__idD || '').toLowerCase();
+    // 「程序内打开」这条路：SPA 里点抖音图标 → 窗口 appId 变成 ext:www.douyin.com，
+    // URL 又被塌成 NAS 根 + ?recommend=1。这里把两种线索都认成抖音，统一改写真站。
+    let __hintD = __idD === 'douyin' || __idD === '抖音' || __idD.indexOf('douyin') >= 0;
+    if (!__hintD) {
+      try {
+        const __opt39 = (loadOpts && (loadOpts.appId || loadOpts.name || loadOpts.title)) || '';
+        __hintD = String(__opt39).toLowerCase().indexOf('douyin') >= 0 || String(__opt39).indexOf('抖音') >= 0;
+      } catch (_) {}
+    }
+    if (__hintD) {
+      let __qD = '';
+      try { const __pu = new URL(String(url || '')); __qD = __pu.search || ''; } catch (_) {}
+      const __toD = 'https://www.douyin.com/' + __qD;
+      if (String(url || '') !== __toD) {
+        try { require('./logger.js').log('info', 'appwin', 'douyin.direct', { params: { from: String(url || '').slice(0, 140), to: __toD } }, __RUN_MODE); } catch (_) {}
+        url = __toD;
+      }
+    }
+  } catch (_) {}
+  // v5.3.15（对接《微信（飞牛版）本机对接文档》v1.8.0）——
+  // 微信 FPK 的 ui/config 里 port 是 ${wizard_port} 占位符，我们拿到的应用清单没展开它，
+  // URL 会拼成 http://host:${wizard_port}/ 这种非法地址。微信容器固定映射 6080(桌面)/6081(音频)/6082(接口)。
+  try {
+    let __idW = '';
+    const __mWv = /\/appview\?anchor=([^&#]+)/i.exec(String(url || ''));
+    if (__mWv) { try { __idW = decodeURIComponent(__mWv[1]); } catch (_) { __idW = __mWv[1]; } }
+    if (!__idW) { try { __idW = String((loadOpts && loadOpts.appId) || (win && win.__fnAppId) || ''); } catch (_) {} }
+    let __hintW = /wechat|微信/i.test(String(__idW));
+    if (!__hintW) {
+      try {
+        const __o39 = String((loadOpts && (loadOpts.appId || loadOpts.name || loadOpts.title)) || '');
+        __hintW = /wechat|微信/i.test(__o39);
+      } catch (_) {}
+    }
+    if (!__hintW) __hintW = /:608\d(\/|$)|\$\{wizard_port\}/i.test(String(url || ''));
+    if (__hintW) {
+      const __liveW = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+      if (/^https?:/i.test(__liveW)) {
+        // v5.4.30: origin 可能是远程域名（如 atp2025.fnos.net），不转发容器端口。
+        // 优先用活跃账号的 host（Tailscale/LAN IP），拼出真正可达的端口地址。
+        // v5.4.34：优先直连 host（局域网/Tailscale），FNID 域名不通容器端口
+        let __hostW = __nasDirectHost() || new URL(__liveW).hostname;
+        // v5.4.33 修复：目标地址自身是 IP/局域网名时直接用它，别被账号 origin(可能只是 fnos.net 入口) 覆盖
+        try { const __uhW = new URL(String(url || '')).hostname; if (__uhW && !/(^|\.)fnos\.net$/i.test(__uhW)) __hostW = __uhW; } catch (_) {}
+        try {
+          const __acctsW = (loadSettings() || {}).accounts || [];
+          for (const __aW of __acctsW) {
+            if (__aW && (__aW.isActive === true || __aW.active === true) && __aW.origin) {
+              const __ahW = new URL(__aW.origin).hostname;
+              if (__ahW && __ahW !== __hostW && !/(^|\.)fnos\.net$/i.test(__ahW)) { __hostW = __ahW; break; }
+            }
+          }
+        } catch (_) {}
+        const __portW = Number((loadSettings() && loadSettings().wechatPort) || 6080) || 6080;
+        const __toW = 'http://' + __hostW + ':' + __portW + '/';
+        if (String(url || '') !== __toW) {
+          try { require('./logger.js').log('info', 'appwin', 'wechat.direct', { params: { from: String(url || '').slice(0, 140), to: __toW } }, __RUN_MODE); } catch (_) {}
+          url = __toW;
+        }
+      }
+    }
+  } catch (_) {}
+  // v5.3.51：memo 解析出来的 /app/<name>/ 也要换成 FPK 服务端口。
+  // 网关前缀下 FPK 反代不幂等（/app/youtube/p/www.youtube.com/app/youtube/p/... → 404 → 黑屏），
+  // 而 /app/youtube/ 直接落到服务端口时资源是根绝对、只有一层前缀。
+  try {
+    const __mS51 = /^https?:\/\/[^\/]+\/app\/([^\/?#]+)\/?$/i.exec(String(url || ''));
+    if (__mS51) {
+      const __nmS51 = (() => { try { return decodeURIComponent(__mS51[1]); } catch (_) { return __mS51[1]; } })();
+      const __baseS51 = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+      const __svcS51 = __appServiceBase(__nmS51, __baseS51);
+      if (__svcS51) {
+        const __toS51 = __svcS51 + '/';
+        try { require('./logger.js').log('info', 'appwin', 'popout.svc-port', { params: { appId: __nmS51, from: String(url).slice(0, 140), to: __toS51 } }, __RUN_MODE); } catch (_) {}
+        url = __toS51;
+      }
+    }
+  } catch (_) {}
   // 记忆写入放在「加载成功」处（见 appwin.load.done 分支），避免把失败地址记成"可用"。
   try { win.__fnLoadT0 = Date.now(); } catch (_) {}
   // v4.0.30（Q3）：appId 此前 114/114 条为空（窗口是从 NAS 桌面点击的，主进程拿不到应用标识）。
@@ -8260,6 +8816,24 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
         if (__aidD && /^https?:/i.test(__uD) && !__isDeepLinkUrl(__uD)) __okurl2Set(__aidD, __uD);
       } catch (_) {}
       require('./logger.js').log('info', 'appwin', 'appwin.load.done', { params: { winId: win.id, ms: __ms, url: String(win.webContents.getURL() || '').slice(0, 140), appId: String(win.__fnAppId || '').slice(0, 100), source: String(win.__fnSource || '') } }, __RUN_MODE);
+          // v5.3.15：微信应用窗加载完成 → 启动「微信本机对接」桥（收文件/剪贴板图片/发送文件/窗口找回）
+          try {
+            const __wu = String(win.webContents.getURL() || '');
+            const __mw = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(__wu);
+            if (__mw) {
+              const __portWx = Number(__mw[2]);
+              const __hostWx = __mw[1];
+              const __idWx = String(win.__fnAppId || '');
+              const __isWxWin = (__portWx >= 6080 && __portWx <= 6090 && __portWx !== 6082) || /wechat|微信/i.test(__idWx);
+              if (__isWxWin) {
+                let __cfgWx = {};
+                try { __cfgWx = loadSettings() || {}; } catch (_) { __cfgWx = {}; }
+                if (__cfgWx.wechatAssist !== false) {
+                  try { require('./wechat-bridge.js').startFor(win, __hostWx, { apiPort: Number(__cfgWx.wechatApiPort) || 0 }); } catch (_) {}
+                }
+              }
+            }
+          } catch (_) {}
           // v4.0.22：开窗自检——「窗标题是应用、内容是 NAS 桌面」这种错位以前只能人眼看截图
           try {
             const __u22m = String(win.webContents.getURL() || '');
@@ -8428,6 +9002,46 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
       } catch (_) {}
     });
   } catch (_) {}
+  // v5.3.22：会话失效自愈探测（每个窗口只挂一次；正文是「invalid token」即触发重登 + reload）
+  try {
+    if (win && !win.isDestroyed() && !/\/(v\/)?login(\?|$)/i.test(String(url || ''))) win.__fnAppUrl = String(url || '');
+  } catch (_) {}
+  try { __sessLoginRecover(); } catch (_) {}
+  // v5.3.28：应用窗被「主页面」顶掉的兜底修复。
+  // 真机实证（2026-11-28 09:00）：打开 DSH 时 appwin.load.done 的 url 变成 http://<nas>:5666/（桌面根），
+  // 而同会话下直接导航 /app/fn-deepseek-harness 是正常的（65,587 字节）。落地到根一律回正一次。
+  try {
+    if (win && !win.__fnRootFixHooked) {
+      win.__fnRootFixHooked = true;
+      win.webContents.on('did-finish-load', () => {
+        try {
+          if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+          const cur = String(win.webContents.getURL() || '');
+          const exp = String(win.__fnAppUrl || '');
+          if (!exp || !/^https?:/i.test(exp)) return;
+          let cu = null;
+          let eu = null;
+          try { cu = new URL(cur); eu = new URL(exp); } catch (_) { return; }
+          const curRoot = (cu.pathname === '/' || cu.pathname === '');
+          const expDeep = !!eu.pathname && eu.pathname !== '/' && eu.pathname.length > 1;
+          if (!curRoot || !expDeep || cu.host !== eu.host) return;
+          if (win.__fnRootFixTried) return;
+          win.__fnRootFixTried = true;
+          try { require('./logger.js').log('warn', 'appwin', 'appwin.rootfix', { params: { winId: win.id, from: cur.slice(0, 120), to: exp.slice(0, 120) } }, __RUN_MODE); } catch (_) {}
+          try { win.loadURL(exp, { userAgent: getNasUA() }).catch(() => {}); } catch (_) {}
+        } catch (_) {}
+      });
+    }
+  } catch (_) {}
+  try {
+    if (win && !win.__fnSessHealHooked) {
+      win.__fnSessHealHooked = true;
+      win.webContents.on('did-finish-load', () => {
+        const __uH22 = String((win && !win.isDestroyed()) ? (win.webContents.getURL() || '') : '');
+        setTimeout(() => { __sessHealProbe(win, __uH22); }, 900);
+      });
+    }
+  } catch (_) {}
   // v2.8.0 r28（问题①根治）：truth 真入口命中时初始 URL 直接改写——appview?anchor 页会先行加载
   // 并弹"应用不存在或未安装"toast（r27 仅把真入口置顶为候选，切换发生在错误页检测之后）。
   // 原 URL 降级为末位候选作备份。
@@ -8438,10 +9052,424 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
       url = __uT28;
     }
   } catch (_) {}
+  // v5.4.0：飞牛版 YouTube → 窗口顶层直连 youtube.com（见 DS1/youtube-fnos/docs/CLIENT-HANDOFF.md）
+  // 原因：NAS 出口只有 0.5~5MB/s 且会抖动（实测 53KB/s ~ 8.2MB/s 之间跳），视频必须走客户端本机网络；
+  // Google 禁止 webview 走 OAuth 登录，所以登录态只能把 NAS 保存的 cookies.txt 注入 session。
+  try {
+    const __ytId = String((win && win.__fnAppId) || ((loadOpts && (loadOpts.appId || loadOpts.name)) || '')) || __appEntryFromUrl30(url);
+    const __ytHit = /^youtube$/i.test(String(__ytId || ''))
+      || /\/app\/youtube(\/|\?|$)/i.test(String(url || ''))
+      || /:34530(\/|$)/.test(String(url || ''));
+    if (__ytHit && !String(url || '').startsWith('https://www.youtube.com')) {
+      win.__fnYtDirect = true;
+      const __ytTo = 'https://www.youtube.com/?hl=zh-CN&gl=CN';
+      try { require('./logger.js').log('info', 'appwin', 'yt.direct', { params: { appId: String(__ytId || ''), from: String(url || '').slice(0, 140), to: __ytTo } }, __RUN_MODE); } catch (_) {}
+      url = __ytTo;
+      try { win.webContents.setUserAgent(__GCHROME_UA); } catch (_) {}
+      const __ytOpts = { userAgent: __GCHROME_UA };
+      try { const __ytRf = fnosReferrerFor(url); if (__ytRf) __ytOpts.httpReferrer = __ytRf; } catch (_) {}
+      __ytInjectCookies(win).catch(() => {});
+      return win.loadURL(url, __ytOpts);
+    }
+  } catch (_) {}
   const __rfApp = fnosReferrerFor(url);
   const __optsApp = { userAgent: getNasUA() };
   if (__rfApp) __optsApp.httpReferrer = __rfApp;
   return win.loadURL(url, __optsApp);
+}
+
+// v5.4.0：把「飞牛版 YouTube」在 NAS 上保存的 cookies.txt 逐条注入应用窗 session。
+// v5.4.0：YouTube 登录态注入。
+// v5.4.1（CLIENT-HANDOFF §9）：顺序改为「本地快照 → 写回 webview → loadURL」，本地为空才回落 NAS。
+// 为什么要持久化：`__Secure-1PSIDTS/3PSIDTS/SIDCC` 是滚动时效，页面在跑就会收到新的 Set-Cookie；
+// 谁能把新值存下来谁就一直登录着。NAS 那份只当冷备份（本机轮换不该回写，两个 IP 互刷会被 Google 判异常）。
+function __ytCookieFile() {
+  try { return path.join(app.getPath('userData'), 'yt-cookies.json'); } catch (_) { return ''; }
+}
+const __YT_COOKIE_DOMAINS = ['.youtube.com', '.google.com', 'accounts.google.com', 'accounts.youtube.com', 'www.youtube.com', 'www.google.com', 'play.google.com', 'youtube.com', 'google.com'];
+
+// cookies.txt（Netscape 7 列）→ session.cookies.set()
+async function __ytApplyCookies(ses, txt) {
+  let n = 0;
+  const lines = String(txt || '').split(/\r?\n/);
+  for (let line of lines) {
+    let httpOnly = false;
+    if (line.startsWith('#HttpOnly_')) { httpOnly = true; line = line.slice(10); }
+    else if (!line || line.startsWith('#')) continue;
+    const p = line.split('\t');
+    if (p.length < 7) continue;
+    const domain = p[0];
+    const cpath = p[2] || '/';
+    const secure = /^true$/i.test(String(p[3] || ''));
+    const expiry = Number(p[4]) || 0;
+    const name = p[5];
+    const value = p.slice(6).join('\t');
+    const host = String(domain).replace(/^\./, '');
+    if (!host || !name) continue;
+    try {
+      // v5.4.25（CLIENT-HANDOFF §11.2/§11.3）：
+      //  · domain 必须保留前导点（子域才生效），不能 trim 掉；
+      //  · __Host- 前缀的 cookie 一律不能带 domain（Chromium 会整条丢弃）；
+      //  · __Secure-/__Host- 必须 secure:true，否则被静默丢弃 → Google 报「Cookie 设置存在问题」；
+      //  · url 决定作用域（Electron 必填），跨站登录要 sameSite:'no_restriction'。
+      const ck = { url: (secure ? 'https://' : 'http://') + host + cpath, name: name, value: value, path: cpath, secure: secure, httpOnly: httpOnly, sameSite: 'no_restriction' };
+      if (!/^__Host-/i.test(name)) ck.domain = domain;
+      if (expiry > 0) ck.expirationDate = expiry;
+      await ses.cookies.set(ck);
+      n++;
+    } catch (_) {}
+  }
+  return n;
+}
+
+async function __ytCookieSave(ses) {
+  try {
+    // v5.4.5：Electron 的 cookies.get({domain}) 对带前导点的域（'.youtube.com'）匹配不到东西，
+    // 实测快照文件永远写不出来。改成一次全量取 + 自己按后缀匹配（去掉前导点比较）。
+    const all = [];
+    const __want = __YT_COOKIE_DOMAINS.map((d) => String(d).replace(/^\./, '').toLowerCase());
+    try {
+      const cs = await ses.cookies.get({});
+      for (const c of (cs || [])) {
+        const d = String(c.domain || '').replace(/^\./, '').toLowerCase();
+        if (!d) continue;
+        if (__want.some((w) => d === w || d.endsWith('.' + w))) all.push(c);
+      }
+    } catch (_) {}
+    const seen = new Set();
+    const uniq = [];
+    for (const c of all) {
+      const k = String(c.domain || '') + '|' + String(c.path || '') + '|' + String(c.name || '');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      uniq.push({ domain: c.domain, path: c.path, name: c.name, value: c.value, secure: !!c.secure, httpOnly: !!c.httpOnly, expirationDate: c.expirationDate || 0, sameSite: c.sameSite || '' });
+    }
+    if (!uniq.length) return 0;
+    const f = __ytCookieFile();
+    if (!f) return 0;
+    fs.writeFileSync(f, JSON.stringify({ ts: Date.now(), cookies: uniq }));
+    return uniq.length;
+  } catch (_) { return 0; }
+}
+
+// v5.4.25（CLIENT-HANDOFF §11.4）：cookie 写入后的自检回执
+// 条数 / SID / SAPISID / 「__Secure-、__Host- 却丢了 secure」条数（必须 0）
+async function __ytCookieSelfCheck(ses, tag) {
+  const out = { tag: String(tag || ''), total: 0, sid: false, sapisid: false, secureLost: 0, names: [] };
+  try {
+    const all = await ses.cookies.get({});
+    const yt = (all || []).filter((c) => /(^|\.)(youtube\.com|google\.com)$/i.test(String(c.domain || '')));
+    out.total = yt.length;
+    out.sid = yt.some((c) => c.name === 'SID');
+    out.sapisid = yt.some((c) => c.name === 'SAPISID');
+    const bad = yt.filter((c) => /^__Secure-|^__Host-/i.test(String(c.name)) && !c.secure);
+    out.secureLost = bad.length;
+    out.names = bad.slice(0, 6).map((c) => c.name);
+  } catch (_) {}
+  try { require('./logger.js').log(out.secureLost ? 'warn' : 'info', 'appwin', 'yt.cookie.selfcheck', { params: out }, __RUN_MODE); } catch (_) {}
+  return out;
+}
+
+async function __ytCookieRestore(ses) {
+  let n = 0;
+  try {
+    const f = __ytCookieFile();
+    if (!f || !fs.existsSync(f)) return 0;
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const cs = (j && j.cookies) || [];
+    for (const c of cs) {
+      const host = String(c.domain || '').replace(/^\./, '');
+      if (!host || !c.name) continue;
+      try {
+        const ck = { url: (c.secure ? 'https://' : 'http://') + host + (c.path || '/'), name: c.name, value: c.value, path: c.path || '/', secure: !!c.secure, httpOnly: !!c.httpOnly };
+        if (!/^__Host-/i.test(String(c.name))) ck.domain = c.domain;   // v5.4.25：__Host- 不带 domain
+        if (c.expirationDate) ck.expirationDate = c.expirationDate;
+        if (c.sameSite) ck.sameSite = c.sameSite;
+        await ses.cookies.set(ck);
+        n++;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return n;
+}
+
+// v5.4.6：开窗前把登录态灌进窗口 session（CLIENT-HANDOFF §9「本地快照 → 写回 → 再 loadURL」）。
+// 快捷方式链路走 __openAppByWindowType，不经过 __appLoadTarget（实测 popout.load 全程没打），
+// 所以必须在开窗入口补这一次；本地快照为空才回落 NAS 的 export 接口。
+async function __ytBootCookies(win) {
+  let ses = null;
+  try { ses = (win && win.webContents) ? win.webContents.session : null; } catch (_) {}
+  if (!ses) { try { ses = currentPartition ? session.fromPartition(currentPartition) : session.defaultSession; } catch (_) { ses = null; } }
+  if (!ses) return 0;
+  let n = 0;
+  try { n = await __ytCookieRestore(ses); } catch (_) {}
+  if (n > 0) {
+    try { require('./logger.js').log('info', 'appwin', 'yt.boot.local', { params: { set: n, file: __ytCookieFile() } }, __RUN_MODE); } catch (_) {}
+  } else {
+    try {
+      const base = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+      // v5.4.26：NAS 侧接口要带 NAS 登录态（/app/youtube/api/* 未登录直接回 "invalid token"），
+      // 所以必须用 **NAS 会话**（currentPartition）去取，不能用 YouTube 窗自己的 persist:youtube 会话。
+      let __nasSes = null;
+      try { __nasSes = currentPartition ? session.fromPartition(currentPartition) : session.defaultSession; } catch (_) { __nasSes = ses; }
+      if (!__nasSes) __nasSes = ses;
+      const cands = [];
+      if (base) cands.push(base + '/app/youtube/api/cookies/export');
+      try { const h = new URL(base).hostname; cands.push('http://' + h + ':34530/api/cookies/export'); } catch (_) {}
+      let txt = '';
+      let src = '';
+      for (const u of cands) {
+        try { const r = await __nasSes.fetch(u, { credentials: 'include' }); if (r && r.ok) { txt = await r.text(); src = u; break; } } catch (_) {}
+      }
+      if (txt) {
+        // v5.4.25（CLIENT-HANDOFF §11.5.3）：NAS 那份只是冷备份，劣化后注入反而更糟
+        // （本次现场就是只剩 7 条孤儿 cookie → Google 报「Cookie 设置存在问题」）。
+        // 用前先 GET /app/youtube/api/selfcheck，loggedIn !== true 就直接弃用。
+        let __ok25 = false;
+        let __j25 = null;
+        try {
+          const __sc = base + '/app/youtube/api/selfcheck';
+          const r2 = await __nasSes.fetch(__sc, { credentials: 'include' });
+          if (r2 && r2.ok) {
+            const __t2 = String(await r2.text() || '');
+            try { __j25 = JSON.parse(__t2); } catch (_) { __j25 = null; }
+            __ok25 = !!(__j25 && __j25.loggedIn === true);
+            if (!__j25) { try { require('./logger.js').log('warn', 'appwin', 'yt.boot.nas.nonjson', { params: { body: __t2.slice(0, 80) } }, __RUN_MODE); } catch (_) {} }
+          }
+        } catch (_) {}
+        try { require('./logger.js').log(__ok25 ? 'info' : 'warn', 'appwin', 'yt.boot.nas.selfcheck', { params: { loggedIn: __ok25, src: String(src).slice(0, 120) } }, __RUN_MODE); } catch (_) {}
+        if (!__ok25) { txt = ''; }
+      }
+      if (txt) {
+        const set = await __ytApplyCookies(ses, txt);
+        if (set > 0) { n = set; try { await __ytCookieSave(ses); } catch (_) {} }
+        try { require('./logger.js').log('info', 'appwin', 'yt.boot.nas', { params: { src: String(src).slice(0, 140), set: set } }, __RUN_MODE); } catch (_) {}
+      } else {
+        try { require('./logger.js').log('warn', 'appwin', 'yt.boot.fail', { params: { cands: cands.join(' | ').slice(0, 180) } }, __RUN_MODE); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  // v5.4.25（CLIENT-HANDOFF §11.4）：写完必须自检；secure 丢失必须为 0。
+  try { await __ytCookieSelfCheck(ses, 'boot'); } catch (_) {}
+  try {
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && n > 0) {
+      const cur = String(win.webContents.getURL() || '');
+      if (/youtube\.com/i.test(cur)) setTimeout(() => { try { if (!win.isDestroyed()) win.webContents.reload(); } catch (_) {} }, 200);
+    }
+  } catch (_) {}
+  return n;
+}
+
+// 轮换落盘：cookie 变了就打脏标记，20s 冲一次；退出时再存一次
+function __ytWatchCookies(win) {
+  try {
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+    const ses = win.webContents.session;
+    if (ses.__ytWatching) return;
+    ses.__ytWatching = true;
+    try {
+      ses.cookies.on('changed', (_e, cookie, _cause, removed) => {
+        try {
+          if (removed) return;
+          if (!/(^|\.)(youtube\.com|google\.com)$/i.test(String(cookie.domain || ''))) return;
+          ses.__ytDirty = true;
+        } catch (_) {}
+      });
+    } catch (_) {}
+    const timer = setInterval(() => {
+      try {
+        if (!ses.__ytDirty) return;
+        ses.__ytDirty = false;
+        __ytCookieSave(ses).catch(() => {});
+      } catch (_) {}
+    }, 20000);
+    try { timer.unref && timer.unref(); } catch (_) {}
+    app.once('before-quit', () => { try { __ytCookieSave(ses).catch(() => {}); } catch (_) {} });
+  } catch (_) {}
+}
+
+async function __ytInjectCookies(win) {
+  const out = { ok: false, set: 0, src: '', restored: 0, err: '' };
+  try {
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return out;
+    const ses = win.webContents.session;
+    // ① 本地快照优先（§9.2 第 1 步）
+    out.restored = await __ytCookieRestore(ses);
+    if (out.restored > 0) {
+      out.ok = true; out.set = out.restored; out.src = 'local-snapshot';
+      try { require('./logger.js').log('info', 'appwin', 'yt.cookies.local', { params: { set: out.restored, file: __ytCookieFile() } }, __RUN_MODE); } catch (_) {}
+    } else {
+      // ② 本地为空才回落 NAS
+      const base = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+      const cands = [];
+      if (/^https?:/i.test(base)) {
+        cands.push(base + '/app/youtube/api/cookies/export');
+        try { cands.push('http://' + new URL(base).hostname + ':34530/api/cookies/export'); } catch (_) {}
+      }
+      let txt = '';
+      for (const u of cands) {
+        try {
+          const r = await ses.fetch(u, { method: 'GET', credentials: 'include', cache: 'no-store' });
+          if (!r || !r.ok) continue;
+          const t = await r.text();
+          if (t && /Netscape/i.test(t) && t.indexOf('\t') >= 0) { txt = t; out.src = u; break; }
+        } catch (_) {}
+      }
+      if (!txt) {
+        out.err = 'no-cookies';
+        try { require('./logger.js').log('warn', 'appwin', 'yt.cookies.fail', { params: { cands: cands.join(' | ').slice(0, 200) } }, __RUN_MODE); } catch (_) {}
+        return out;
+      }
+      out.set = await __ytApplyCookies(ses, txt);
+      out.ok = out.set > 0;
+      try { require('./logger.js').log('info', 'appwin', 'yt.cookies', { params: { src: out.src.slice(0, 140), set: out.set } }, __RUN_MODE); } catch (_) {}
+      if (out.ok) __ytCookieSave(ses).catch(() => {});
+    }
+    __ytWatchCookies(win);
+    // 注入/写回完成时页面可能已经把「登录」按钮画出来了——重载一次让它带上 cookie
+    try {
+      const cur = String(win.webContents.getURL() || '');
+      let host = '';
+      try { host = new URL(cur).hostname; } catch (_) {}
+      if (out.ok && /(^|\.)youtube\.com$/i.test(host)) {
+        setTimeout(() => { try { if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.reload(); } catch (_) {} }, 200);
+      }
+    } catch (_) {}
+    return out;
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 140);
+    return out;
+  }
+}
+
+// v5.4.1（CLIENT-HANDOFF §10.1）：手动「导入登录态」——选本机 cookies.txt 覆盖写 webview 后刷新
+try {
+  // v5.4.3：YouTube 直连窗的窗口级圆角（win.setShape，Win/Linux 实验 API）。
+// 为什么不在页面里用 clip-path：实测 html:root>body 上的 clip-path 会让 YouTube 首页
+// 的续拉骨架屏永不触发（items 恒 31），窗口级裁剪不影响页面布局与 IntersectionObserver。
+function __shapeRectsFor(win, topR, botR) {
+  const out = [];
+  try {
+    if (!win || win.isDestroyed()) return out;
+    const b = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+    const w = Math.max(1, Math.round(b.width));
+    const h = Math.max(1, Math.round(b.height));
+    let zf = 1;
+    try { zf = win.webContents.getZoomFactor() || 1; } catch (_) {}
+    const tr = Math.max(0, Math.min(Math.round((topR || 0) / zf), Math.floor(Math.min(w, h) / 2)));
+    const br = Math.max(0, Math.min(Math.round((botR || 0) / zf), Math.floor(Math.min(w, h) / 2)));
+    if (!tr && !br) return [{ x: 0, y: 0, width: w, height: h }];
+    const band = (r, atBottom) => {
+      for (let i = 0; i < r; i++) {
+        // 第 i 行（自角部向外）可用半宽 = sqrt(r^2 - (r-i-1)^2)，取整后收窄两侧
+        const dy = r - i - 1;
+        const dx = Math.round(r - Math.sqrt(Math.max(0, r * r - dy * dy)));
+        const y = atBottom ? (h - r + i) : i;
+        out.push({ x: dx, y, width: Math.max(0, w - 2 * dx), height: 1 });
+      }
+    };
+    band(tr, false);
+    if (h - tr - br > 0) out.push({ x: 0, y: tr, width: w, height: h - tr - br });
+    band(br, true);
+  } catch (_) {}
+  return out;
+}
+function __applyWinShape(win, topR, botR) {
+  try {
+    if (!win || win.isDestroyed()) return;
+    if (process.platform !== 'win32' && process.platform !== 'linux') return;
+    if (typeof win.setShape !== 'function') return;
+    if (!topR && !botR) { win.setShape([]); return; }
+    const rects = __shapeRectsFor(win, topR, botR);
+    if (!rects.length) return;
+    win.setShape(rects);
+    try { require('./logger.js').log('info', 'appwin', 'win.shape.apply', { params: { top: topR, bottom: botR, rects: rects.length } }, __RUN_MODE); } catch (_) {}
+  } catch (e) {
+    try { require('./logger.js').log('warn', 'appwin', 'win.shape.fail', { params: { err: String(e && e.message || e) } }, __RUN_MODE); } catch (_) {}
+  }
+}
+try { globalThis.__fnApplyWinShape = __applyWinShape; globalThis.__fnShapeRectsFor = __shapeRectsFor; } catch (_) {}
+try {
+  ipcMain.on('fnos:win-shape', (e, p) => {
+    try {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      if (!win) return;
+      const top = Number((p && p.top) || 0) || 0;
+      const bot = Number((p && p.bottom) || 0) || 0;
+      win.__fnShape = { top, bot };
+      __applyWinShape(win, top, bot);
+      if (!win.__fnShapeHooked) {
+        win.__fnShapeHooked = true;
+        win.on('resize', () => { try { if (win.__fnShape) __applyWinShape(win, win.__fnShape.top, win.__fnShape.bot); } catch (_) {} });
+      }
+    } catch (_) {}
+  });
+} catch (_) {}
+ipcMain.handle('yt:import-cookies', async (e) => {
+    try {
+      const win = BrowserWindow.fromWebContents(e.sender) || BrowserWindow.getFocusedWindow();
+      const r = await dialog.showOpenDialog(win || undefined, {
+        title: '选择 cookies.txt（YouTube 登录态）',
+        properties: ['openFile'],
+        filters: [{ name: 'cookies.txt', extensions: ['txt'] }, { name: '所有文件', extensions: ['*'] }],
+      });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths.length) return { ok: false, canceled: true };
+      const txt = fs.readFileSync(r.filePaths[0], 'utf8');
+      const ses = win && !win.isDestroyed() ? win.webContents.session : null;
+      if (!ses) return { ok: false, err: 'no-window' };
+      const n = await __ytApplyCookies(ses, txt);
+      // v5.4.27（CLIENT-HANDOFF §11.4）：导入后立刻自检并把回执返回给调用方
+      // （条数 / SID / SAPISID / secureLost 必须为 0）。
+      const chk = await __ytCookieSelfCheck(ses, 'import');
+      if (n > 0) { __ytCookieSave(ses).catch(() => {}); try { win.webContents.reload(); } catch (_) {} }
+      try { require('./logger.js').log('info', 'appwin', 'yt.cookies.import', { params: { file: String(r.filePaths[0]).slice(-40), set: n, chk: chk } }, __RUN_MODE); } catch (_) {}
+      return { ok: n > 0 && chk.secureLost === 0, set: n, check: chk };
+    } catch (err) { return { ok: false, err: String((err && err.message) || err).slice(0, 140) }; }
+  });
+} catch (_) {}
+
+
+// v5.4.1：YouTube 直连窗的布局复位（可重复调用，幂等）
+// v5.4.16（用户工单：YouTube 窗的标题栏四角/高度、窗口四角要与偏好设置一致）——
+// 不再把 YouTube 的 masthead 与我们的标题栏「合成一行（强制 56px）」：
+// 标题栏回到皮肤 height（默认 34）+【标题栏四角】圆角，页面内容整体从标题栏下方开始，
+// 与其它应用窗完全一致；masthead 保持它自己的 56px 高度，位置由标题栏实际高度决定。
+// 滚动仍然交还页面自己（v5.4.2 的结论不变：不要让位壳接管 window 滚动）。
+const __YT_LAYOUT_CSS = [
+  'ytd-app{--ytd-masthead-height:56px !important;}',
+  '#masthead-container{top:calc(var(--fnos-bar-h, 34px) / var(--fnos-f, 1)) !important;}',
+  '#page-manager{margin-top:calc(56px + var(--fnos-bar-h, 34px) / var(--fnos-f, 1)) !important;}',
+  '.veil[hidden]{display:none !important}',
+].join('\n');
+function __ytLayoutFix(win) {
+  try {
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+    try { win.webContents.insertCSS(__YT_LAYOUT_CSS).catch(() => {}); } catch (_) {}
+    const __js = '(function(){try{var d=document,de=d.documentElement;'
+      + 'if(!de) return 0;'
+      + 'de.style.setProperty("--ytd-masthead-height","56px","important");'
+      // 标题栏实际高度：优先 --fnos-bar-h，其次量 #fnos-titlebar，最后回退 34px
+      + 'var bh="";try{bh=(getComputedStyle(de).getPropertyValue("--fnos-bar-h")||"").trim();}catch(_){}'
+      + 'var f=1;try{f=parseFloat((getComputedStyle(de).getPropertyValue("--fnos-f")||"1"))||1;}catch(_){}'
+      + 'if(!/^[0-9.]+px$/.test(bh)){var b=d.getElementById("fnos-titlebar");var h=b?(b.getBoundingClientRect().height||0):0;bh=(h>0?h:34)+"px";}'
+      + 'var top=(parseFloat(bh)/f)||34;'
+      + 'var m=d.getElementById("masthead-container");if(m) m.style.setProperty("top",top+"px","important");'
+      + 'var mg=d.getElementById("page-manager");if(mg) mg.style.setProperty("margin-top",(56+top)+"px","important");'
+      // 还原 v5.4.9 为「合成一行」加的左右留白与 masthead 透明底色
+      + 'var st=d.querySelector("ytd-masthead #start");if(st) st.style.removeProperty("padding-left");'
+      + 'var en=d.querySelector("ytd-masthead #end");if(en) en.style.removeProperty("padding-right");'
+      + 'var mc=d.getElementById("masthead-container");if(mc) mc.style.removeProperty("background");'
+      + 'var mh=d.getElementById("masthead");if(mh) mh.style.removeProperty("background");'
+      + 'var v=d.querySelector(".veil");if(v&&v.hidden) v.style.setProperty("display","none","important");'
+      + 'return 1}catch(e){return 0}})()';
+    win.webContents.executeJavaScript(__js).catch(() => {});
+    // 页面自己会在 SPA 导航/懒加载时重排，隔 1.2s / 3s 各补一次（幂等，不产生循环）
+    if (!win.__ytLayoutTimers) win.__ytLayoutTimers = [];
+    [1200, 3000].forEach((ms) => {
+      const t = setTimeout(() => { try { if (!win.isDestroyed()) win.webContents.executeJavaScript(__js).catch(() => {}); } catch (_) {} }, ms);
+      try { win.__ytLayoutTimers.push(t); } catch (_) {}
+    });
+  } catch (_) {}
 }
 
 // ===== v3.0.29：应用入口学习缓存 =====
@@ -8514,6 +9542,47 @@ function __entryCacheLoad() {
       });
       if (__dirty534) { try { fs.writeFileSync(ENTRY_CACHE_FILE, JSON.stringify(__entryCacheMem)); } catch (_) {} }
     } catch (_) {}
+    // v5.3.27：清掉「应用键 → 桌面根 / 登录页 / 双 app 路径」的污染条目（会话失效期间被学进去的）。
+    try {
+      let __dirty527 = 0;
+      let __web527b = '';
+      try { const __o527b = new URL(String((loadSettings() || {}).origin || '')); __web527b = String(__o527b.port || (__o527b.protocol === 'https:' ? '443' : '80')); } catch (_) {}
+      Object.keys(__entryCacheMem.items || {}).forEach((k) => {
+        const it = __entryCacheMem.items[k];
+        if (!it || !it.url) return;
+        if (!/^(route:|anchor:|app:)/.test(k)) return;
+        let u = null;
+        try { u = new URL(String(it.url)); } catch (_) { return; }
+        const p = String(u.pathname || '/');
+        const port = String(u.port || (u.protocol === 'https:' ? '443' : '80'));
+        const gen = (p === '/' || p === '' || /^\/(v\/?)?login\/?$/i.test(p) || p === '/v' || p === '/v/');
+        const dup = (p.match(/\/app\//g) || []).length > 1;
+        const bad = dup || (gen && (!__web527b || port === __web527b));
+        if (bad) {
+          delete __entryCacheMem.items[k];
+          __dirty527++;
+          try { fnosLog('warn', 'entry', 'cache.purge527', { key: String(k).slice(0, 60), url: String(it.url).slice(0, 120), reason: dup ? 'double-app' : 'generic-page' }); } catch (_) {}
+        }
+      });
+      if (__dirty527) { try { fs.writeFileSync(ENTRY_CACHE_FILE, JSON.stringify(__entryCacheMem)); } catch (_) {} }
+    } catch (_) {}
+    // v5.3.43：清掉被外部站点（Google 登录页等）污染的应用入口条目
+    try {
+      let __dirty543 = 0;
+      Object.keys(__entryCacheMem.items || {}).forEach((k) => {
+        if (!/^(route:|anchor:|app:)/.test(k)) return;
+        if (/^app:ext:/.test(k)) return; // 外部应用（抖音、路由器等）本来就记外部站点
+        const it = __entryCacheMem.items[k];
+        if (!it || !it.url) return;
+        const r = __entryAppEntryOk(it.url, '');
+        if (!r.ok) {
+          delete __entryCacheMem.items[k];
+          __dirty543++;
+          try { fnosLog('warn', 'entry', 'cache.purge543', { key: String(k).slice(0, 60), url: String(it.url).slice(0, 120), why: r.why }); } catch (_) {}
+        }
+      });
+      if (__dirty543) { try { fs.writeFileSync(ENTRY_CACHE_FILE, JSON.stringify(__entryCacheMem)); } catch (_) {} }
+    } catch (_) {}
   } catch (_) { __entryCacheMem = { ver: 1, items: {} }; }
   return __entryCacheMem;
 }
@@ -8536,6 +9605,27 @@ function __entryCacheGet(key) {
     if (Date.now() - (Number(it.at) || 0) > 30 * 24 * 3600 * 1000) { delete c.items[key]; return null; }
     return it;
   } catch (_) { return null; }
+}
+
+// v5.3.43（真机实证：Google 登录页被学成应用入口 → 快捷方式打开 DSH / YouTube 全黑屏）：
+// 应用键（route:/anchor:/app:）缓存的值必须是「同一个 NAS 上的应用入口」。外部站点页面
+// （既不是当前 origin、也不是发起请求的 host、也不是内网地址）一律不许入库/不许命中。
+function __entryAppEntryOk(u, reqUrl) {
+  try {
+    const x = new URL(String(u));
+    const p = String(x.pathname || '/');
+    if (/\/(v\d+\/signin|signin|ServiceLogin|oauth2|accounts)(\/|$)/i.test(p)) return { ok: false, why: 'external-login' };
+    const host = String(x.hostname || '').toLowerCase();
+    let liveHost = '';
+    let reqHost = '';
+    try { liveHost = String(new URL(String((loadSettings() || {}).origin || __liveOriginBase() || '')).hostname || '').toLowerCase(); } catch (_) {}
+    try { if (reqUrl) reqHost = String(new URL(String(reqUrl)).hostname || '').toLowerCase(); } catch (_) {}
+    let lan = false;
+    try { lan = !!host && (__sameLanAs57(host) || /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/.test(host)); } catch (_) {}
+    const okHost = !!host && (host === liveHost || (reqHost && host === reqHost) || lan || host === 'localhost');
+    if (!okHost) return { ok: false, why: 'external-host' };
+    return { ok: true };
+  } catch (_) { return { ok: true }; }
 }
 
 function __entryCacheSave(key, url, reqUrl) {
@@ -8568,6 +9658,37 @@ function __entryCacheSave(key, url, reqUrl) {
         return;
       }
     }
+    // v5.3.27：应用键（route:/anchor:/app:）不允许把「桌面根 / 登录页 / 双 app 路径」学成入口。
+    // 真机实证：会话失效期间 DSH 的 route:fn-deepseek-harness 被学成 http://<nas>:5666/（hits 62），
+    // 此后每次双击快捷方式都先开桌面根 —— 用户看到的就是「打开 DSH 跳到飞牛主页面」。
+    try {
+      if (/^(route:|anchor:|app:)/.test(String(key))) {
+        let __u527 = null;
+        try { __u527 = new URL(u); } catch (_) {}
+        if (__u527) {
+          const __p527 = String(__u527.pathname || '/');
+          const __port527 = String(__u527.port || (__u527.protocol === 'https:' ? '443' : '80'));
+          let __web527 = '';
+          try { const __o527 = new URL(String((loadSettings() || {}).origin || '')); __web527 = String(__o527.port || (__o527.protocol === 'https:' ? '443' : '80')); } catch (_) {}
+          const __gen527 = (__p527 === '/' || __p527 === '' || /^\/(v\/?)?login\/?$/i.test(__p527) || __p527 === '/v' || __p527 === '/v/');
+          const __dup527 = (__p527.match(/\/app\//g) || []).length > 1;
+          if (__dup527 || (__gen527 && (!__web527 || __port527 === __web527))) {
+            try { fnosLog('warn', 'entry', 'cache.save.skip', { key: String(key).slice(0, 60), why: __dup527 ? 'double-app' : 'generic-page', url: u.slice(0, 120) }); } catch (_) {}
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+    // v5.3.43：外部站点页面不许学成应用入口
+    try {
+      if (/^(route:|anchor:|app:)/.test(String(key)) && !/^app:ext:/.test(String(key))) {
+        const __r43 = __entryAppEntryOk(u, reqUrl);
+        if (!__r43.ok) {
+          try { fnosLog('warn', 'entry', 'cache.save.skip', { key: String(key).slice(0, 60), why: __r43.why, url: u.slice(0, 120) }); } catch (_) {}
+          return;
+        }
+      }
+    } catch (_) {}
     const c = __entryCacheLoad();
     const prev = c.items[key] || {};
     c.items[key] = {
@@ -8834,20 +9955,49 @@ function __winGeoGet(key) {
         && g.y < a.y + a.height - 30 && g.y + g.height > a.y + 20);
       if (!ok) return null;
     } catch (_) {}
-    return { x: Math.round(g.x), y: Math.round(g.y), width: Math.round(g.width), height: Math.round(g.height) };
+    return { x: Math.round(g.x), y: Math.round(g.y), width: Math.round(g.width), height: Math.round(g.height), max: !!g.max };
   } catch (_) { return null; }
 }
-function __winGeoSet(key, bounds) {
+function __winGeoSet(key, bounds, max) {
   try {
     if (!key || !bounds) return;
     if (!(bounds.width > 200 && bounds.height > 150)) return;
     const all = __winGeoLoad();
-    all[key] = { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height), savedAt: Date.now() };
+    all[key] = { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height), max: !!max, savedAt: Date.now() };
     fs.writeFileSync(WINGEO_FILE(), JSON.stringify(all, null, 1), 'utf-8');
   } catch (_) {}
 }
 
+// v5.4.44（用户工单③）：复用已隐藏的内嵌窗时，按 win-geo 落盘的 {normal 尺寸, max} 补状态：
+// 存了 max → 最大化；否则取消最大化并在 90ms 后重新在主窗画布居中。
+// 只对 __winStateMode44（程序内打开的内嵌窗）生效，其它窗口沿用原复用行为。
+function __applyGeoOnReuse44(w) {
+  try {
+    if (!w || w.isDestroyed() || !w.__fnWinStateMode44) return;
+    const __g = __winGeoGet(w.__fnGeoKey44 || '');
+    if (__g && __g.max) {
+      if (!w.isMaximized()) {
+        w.maximize();
+        try { dlog('info', 'appwin.reuse.max44', { winId: w.id, key: String(w.__fnGeoKey44 || '') }); } catch (_) {}
+      }
+      return;
+    }
+    if (w.isMaximized()) w.unmaximize();
+    setTimeout(() => {
+      try {
+        if (w.isDestroyed() || w.isMaximized() || w.isFullScreen()) return;
+        const __b = w.getBounds();
+        const __g2 = __fitGeo41(__mainContentRect41(), __b.width, __b.height, 1, __barStrip41());
+        w.setBounds(__g2);
+        try { dlog('info', 'appwin.reuse.center44', { winId: w.id, key: String(w.__fnGeoKey44 || ''), final: __g2 }); } catch (_) {}
+      } catch (_) {}
+    }, 90);
+  } catch (_) {}
+}
+
 function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
+  try { require('./logger.js').log('info', 'appwin', 'createAppWindowInner.enter', { params: { url: String(url||'').slice(0,80) } }, __RUN_MODE); } catch (_) {}
+  let __isWxWin316 = false; // v5.3.16 微信窗（不透明，支持从资源管理器拖文件）
   // v5.3.6（用户反馈：FNTB 图标管理器怎么都打不开）——
   // 它不在飞牛桌面 SPA 的应用清单里，appview?anchor=com.fntb.iconmgr 必然报「应用不存在或未安装」，
   // 而它的真实地址是独立服务 http://<nas>:18080/。这里用一张确定性覆盖表，在建窗唯一入口
@@ -8872,12 +10022,33 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     }
   } catch (_) {}
   let partition = opts.partition || currentPartition;
+  // v5.4.19（用户工单：单位机 YouTube 窗 ERR_CONNECTION_TIMED_OUT）——
+  // YouTube 窗是唯一「顶层直连 youtube.com」的应用窗，它与 NAS 会话的代理策略相反：
+  // installNasDirectProxy() 对所有 persist:nas-* 强制 mode:'direct'（v3.0.49 为绕开系统代理连局域网 NAS），
+  // 于是 YouTube 窗也走了直连；在「本地 HTTP 代理(127.0.0.1:7890) + 无 TUN」的机器上（单位机）
+  // 直连 youtube.com 必然超时（实测 -118），而家里机是全局 TUN，直连也能出去，所以一直没暴露。
+  // 修复：YouTube 窗改用独立 partition，并显式跟随系统代理。
+  let __ytPartYt = false;
+  try {
+    const __aYt = String((opts && (opts.appId || opts.name)) || '');
+    __ytPartYt = /^youtube$/i.test(__aYt) || /\/app\/youtube(\/|\?|$)/i.test(String(url || '')) || /^https?:\/\/(www\.)?youtube\.com/i.test(String(url || ''));
+    if (__ytPartYt) partition = 'persist:youtube';
+    // v5.4.20：YouTube 应用窗的入口地址一律归一为顶层 youtube.com。
+    // 背景：v5.4.18 修好「网关端口被误当服务端口」后，manifest 里 youtube 会解析成
+    // https://<网关>/app/youtube/（该路径在网关上是 404，只有 90 端口转发才有效），
+    // 于是窗口停在「应用不存在」壳里；而 v5.4.0 的直连改写只认 :34530 或 appId，
+    // /launch 链路拿不到 appId 时就不改写。这里在建窗入口统一兜住。
+    if (__ytPartYt && !/^https?:\/\/(www\.)?youtube\.com/i.test(String(url || ''))) {
+      try { dlog('info', 'appwin.yt.entry', { from: String(url || '').slice(0, 120), to: 'https://www.youtube.com/' }); } catch (_) {}
+      url = 'https://www.youtube.com/?hl=zh-CN&gl=CN';
+    }
+  } catch (_) { __ytPartYt = false; }
   // v3.0.28（问题3 根因）：快捷方式/历史记录可能带「旧 host 派生」的 partition。
   // partition 是 cookie 隔离边界，落在旧 host 分区就没有当前账号登录态 → 页面跳 /v/login、
   // 静态资源 401 返回 HTML（fnExternalPlayer.js "Unexpected token '<'" 即此），
   // 表现为「应用内能打开，快捷方式启动加载不全」。统一到当前登录分区（与主窗/设置窗一致）。
   try {
-    if (currentPartition && partition && partition !== currentPartition) {
+    if (currentPartition && partition && partition !== currentPartition && !__ytPartYt) {
       dlog('warn', 'appwin.partition.force', {
         from: String(partition).slice(0, 44),
         to: String(currentPartition).slice(0, 44),
@@ -8887,6 +10058,15 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     }
   } catch (_) {}
   applyUA(partition);
+  // v5.4.19：YouTube 窗跟随系统代理（installNasDirectProxy 不会接管 persist:yt-direct）。
+  if (__ytPartYt) {
+    try {
+      const __ys = session.fromPartition(partition);
+      __ys.setProxy({ mode: 'system' }).then(() => {
+        dlog('info', 'appwin.proxy.yt-system', { partition });
+      }).catch(() => {});
+    } catch (_) {}
+  }
 
   // v2.1.15：增强日志——记录 createAppWindow 入口
   const __isAppview = typeof url === 'string' && /\/appview(\?|$)/i.test(url);
@@ -9230,12 +10410,39 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   };
   // v3.0.43：比例——程序内打开 86%，其余（快捷方式/冷启动）100% 保持原尺寸。
   const __geoRatio41 = __fnIsInApp36 ? 0.86 : 1.0;
+  // v5.4.44（用户工单 m03560，2026-12-14）：程序内打开的内嵌窗应用（飞牛桌面里点图标 = source:in-app，
+  // 或 manifest windowType:embed，或带 --fnos-embed-style 的内嵌形态窗）——
+  //   ① 位置一律主窗画布居中（不沿用上次位置，用户：开出来默认居中）；
+  //   ② 尺寸沿用上次（用户拖过的大小不丢）；
+  //   ③ 记住窗口状态：最大化关闭 → 下次打开仍最大化（v4.0.87 只存 bounds 且最大化时直接 return，
+  //      所以历史上「最大化关闭再开」永远回到普通态）；普通状态关闭 → 打开即居中；
+  //   ④ 最大化还原（unmaximize）后回到居中（见下方 __recenter41 里的 unmaximize 钩子）。
+  const __winStateMode44 = (() => {
+    try {
+      if (__fnIsInApp36) return true;
+      const __wt44 = String((opts && (opts.windowType || opts.type)) || '').toLowerCase();
+      if (__wt44 === 'embed') return true;
+      try { if (String((opts && opts.args) || '').indexOf('fnos-embed-style') >= 0) return true; } catch (_) {}
+      return false;
+    } catch (_) { return false; }
+  })();
+  let __hasStoredGeo44 = false;
+  let __geoMax44 = false;
   // v3.0.43：居中定位对【所有】应用窗口都计算（不再 source 分流返回 null）——x/y 永不为 undefined。
   const __geo36 = (() => {
     try {
       // v4.0.87：优先用上次关闭时的窗口几何（尺寸/位置）
       const __gkey87 = __winGeoKey(url, opts);
       const __stored87 = __winGeoGet(__gkey87);
+      __hasStoredGeo44 = !!__stored87;
+      if (__stored87 && __winStateMode44) {
+        // v5.4.44：内嵌窗——位置不沿用（一律居中），只沿用尺寸 + 记住的最大化状态
+        __geoMax44 = !!__stored87.max;
+        const __base44 = __mainContentRect41();
+        const __g44 = __fitGeo41(__base44, __stored87.width, __stored87.height, 1, __barStrip41());
+        try { dlog('info', 'appwin.geo44', { key: __gkey87, mode: 'inapp-centered', stored: __stored87, final: __g44 }); } catch (_) {}
+        return __g44;
+      }
       if (__stored87) {
         try { dlog('info', 'appwin.geo87', { key: __gkey87, restored: __stored87 }); } catch (_) {}
         return __stored87;
@@ -9300,6 +10507,22 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   // 「新标签打开」按钮随之消失。这里按 URL 自动判定：fnOS 自家页面走 embed 形态
   // （不注入，保留默认标题栏）；第三方端口（biliLive-tools :3000 之类）页面没有默认
   // 标题栏，继续注入自绘栏，否则窗口无边框无法操作。
+  // v5.4.33（用户工单：9 个桌面内置模块窗顶部那条「fnos - 飞牛 fnOS + − □ ✕」必须换成自绘标题栏）：
+  // 模块窗走路线 A（/appview?anchor=<模块 id>），此前被判进 embed 形态 → buildEmbed() 只画
+  // 「标题文字 + — □ ✕」（无 ☰/皮肤/账号球），且页面里多写一层 html{padding-top:34px}，
+  // 与 body translateY(34px) 叠加成 68px → 顶部一条 34px 空白带。
+  // 这里把 9 个模块 anchor 统一识别出来：一律走标准自绘栏（build()），并隐藏页面自带表头。
+  const __MODANCHORS533 = ['trim.docker', 'trim.download-center', 'trim.file-manager.trash', 'trim.backup-and-sync',
+    'trim.app-center', 'trim.file-manager', 'trim.log-center', 'trim.setting', 'trim.resource-manager'];
+  const __modAnchor533 = (function () {
+    try {
+      const m = /\/appview\/?\?[^#]*\banchor=([^&#]+)/i.exec(String(url || ''));
+      if (!m) return false;
+      let aid = String(m[1] || '');
+      try { aid = decodeURIComponent(aid); } catch (_) {}
+      return __MODANCHORS533.indexOf(aid) >= 0;
+    } catch (_) { return false; }
+  })();
   const __embedAuto = (function () {
     try {
       if (opts && typeof opts.embedStyle === 'boolean') return opts.embedStyle;
@@ -9308,6 +10531,9 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
       // 标题栏（实测窗口全裸：无 ☰、无 —□✕、也无法拖动）。此时必须走自绘标题栏，
       // 否则窗口没法关也没法拖。仅对 source==='shortcut' 生效，程序内打开仍保持 embed 形态。
       if (String((opts && opts.source) || '') === 'shortcut') return false;
+      // v5.4.33：9 个桌面内置模块（路线 A：/appview?anchor=<id>）一律走标准自绘栏，
+      // 程序内跳出（window.open）与快捷方式两条链路都收敛在这里。
+      if (__modAnchor533) return false;
       const o = new URL(String(url || ''));
       const p = String(o.pathname || '');
       // 只认 /appview 容器页——fnOS 前端在那里自绘了默认标题栏（logo+标题+↻↗—□✕）。
@@ -9319,6 +10545,24 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     return false;
   })();
 
+  // v5.3.16：微信（飞牛版）窗判定——端口 6080~6090 或 appId/标题含 wechat/微信（用于关透明、开拖放）
+  try {
+    const __u316 = String(url || '');
+    const __a316 = String((opts && (opts.appId || opts.name || opts.title)) || '');
+    __isWxWin316 = /:608\d(\/|$)/.test(__u316) || /wechat|微信/i.test(__a316);
+  } catch (_) { __isWxWin316 = false; }
+  // v5.4.16.3（用户工单：YouTube 窗四角外侧的黑色直角）——
+  // 黑直角不是我们加的层，而是 YouTube 页面自己的底色（html #0f0f0f / #contentContainer）。
+  // 根因链：窗口是逐像素透明窗，四角本该被页面 clip-path 裁掉；但 YouTube 这页在根元素加
+  // clip-path/mask 会整页不绘制（家里机 A/B：不裁 734KB、裁了 3.7KB），body 高 0 裁不到视口。
+  // 现状：YouTube 窗保持透明 + 不裁页面，四角保留 YouTube 底色（视觉上的「黑直角」）。
+  // 两条路线均已实测不可用：透明窗上 SetWindowRgn 被 DWM 忽略（四角纯黑）；页面裁剪让整页不绘制。
+  let __isYtWin5 = false;
+  try {
+    const __u5 = String(url || '');
+    const __a5 = String((opts && (opts.appId || opts.name || opts.title)) || '');
+    __isYtWin5 = /(^https?:\/\/)?([^/]+\.)?youtube\.com(\/|$)/i.test(__u5) || /youtube/i.test(__a5);
+  } catch (_) { __isYtWin5 = false; }
   const win = new BrowserWindow({
     x: __geo36 ? __geo36.x : undefined,
     y: __geo36 ? __geo36.y : undefined,
@@ -9337,7 +10581,17 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     // macOS 上「透明窗 + hiddenInset」会让原生红绿灯的命中区域失效（按钮看得见、点不动/行为乱），
     // 这是 Electron 的已知限制。mac 改为不透明窗（用户本来也不要"透出桌面"），
     // 圆角仍由系统 roundedCorners 提供；Windows 保持透明窗不变。
+    // v5.3.16：微信窗改成**不透明**窗——Windows 上逐像素透明（分层）窗口收不到 OLE 拖放：
+    // 实测从资源管理器把文件拖进微信窗时 DOM 完全没有 dragenter/dragover/drop（日志为零），
+    // 而用 CDP 合成 drag 事件则整条链路（preload→IPC→上传）正常。故仅对微信窗关掉 transparent。
+    // v5.4.28：YouTube 窗改为**不透明窗 + 原生区域裁剪**（__applyWinShape）。
+    // 背景：YouTube 页在根元素上加 clip-path/mask 会整页不绘制（A/B：734KB→3.7KB），
+    // 所以页面侧无法裁圆角；透明窗又让四角裸露窗口底色，表现为「标题栏圆角外多一块黑直角」。
+    // 不透明窗 + win.setShape() 由系统裁掉四角，页面整块铺 #0f0f0f，四角直接透出桌面。
     transparent: process.platform !== 'darwin',
+    // v5.4.28：YouTube 窗同时去掉 thickFrame —— 否则 Win11 会在无边框窗外面留一圈
+    // 不可见的缩放边框，setShape 的区域与内容区错位，圆角外侧露出一圈浅色框。
+    ...(__isYtWin5 ? { thickFrame: false } : {}),
     roundedCorners: __ROUNDED_CORNERS, // v2.15.79: Win11 DWM still draws a #444444 border layer on frameless transparent windows (1px logical, ~4px on high DPI, plus an 8px system radius). Pixel sampling of the user screenshot shows a 4px rgb(68,68,68) band spanning the full window width at the very top, with ~5px curved ends, sitting between two black lines; it reappears on the top/left/right edges whenever the window is resized. Turning roundedCorners off removes the DWM decoration layer, so the band goes away; the visible 20px corners are still drawn by the page clip-path, exactly like the settings window already does.
     // v5.1.5：mac 已改为不透明窗，底色必须给实色（否则整窗透白）
     backgroundColor: process.platform === 'darwin' ? '#14121b' : '#00000000',
@@ -9385,7 +10639,7 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
       // v2.10.0 r30（问题1 根修）：--fnos-app-window 旗标——三套假窗控清扫（preload instantHide26 /
       // titlebar-inject chromeFix / 主进程帧脚本25/26）只在应用窗内生效；主窗整棵 frame 树（web 桌面
       // 内嵌窗的真 —□✕ 与拖动手柄）全豁免，杜绝把真实窗控当假窗控聚组杀除（反馈问题1）。
-      additionalArguments: ['--fnos-shell', ...(__embedAuto ? ['--fnos-embed-style'] : []), '--fnos-app-window', ...(__xapp46 ? ['--fnos-xapp'] : []), ...(__isMusicNav76 ? ['--fnos-native-frame'] : [])],
+      additionalArguments: ['--fnos-shell', ...(__embedAuto ? ['--fnos-embed-style'] : []), '--fnos-app-window', ...(__xapp46 ? ['--fnos-xapp'] : []), ...(__isMusicNav76 ? ['--fnos-native-frame'] : []), ...((() => { try { const __wu2 = String(url || ''); const __aid2 = String((opts && (opts.appId || opts.name || opts.title)) || ''); return (/:608\d\//.test(__wu2) || /wechat|微信/i.test(__aid2)) ? ['--fnos-wechat'] : []; } catch (_) { return []; } })())],
       enableBlinkFeatures: 'CSSBackdropFilter',
       v8CacheOptions: 'bypassHeatCheckAndEagerCompile',
       // v1.76.0：应用窗口禁用硬件加速（软件渲染）。修复部分 Docker 应用
@@ -9395,14 +10649,144 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     },
   });
 
-  // v4.0.69（启动性能优化，实测数据驱动）：关窗即停止加载。
-  // 现场：三台机器 400+ 条 appwin.load.done 里，>3s 的慢加载全部集中在 seek/相册/安全中心/
-  // 百度网盘/npc/iscsi 等重应用，且 ms 高达 50~156 秒——这些窗口早已被 close，页面却还在
-  // 后台继续加载直到 did-finish-load 才打点，既污染耗时统计，也白占网络与 CPU。
-  // 这里在窗口 close 时先 webContents.stop()，把"关掉了还在跑"的加载切断。
+  // v5.4.45（抖动取证）：窗口位移埋点——用户录屏显示「内嵌窗靠近主窗底部内容加载/菜单
+  // 切换时整页（含标题栏）上下抖 10px」。标题栏挂在 documentElement 下不受 body transform
+  // 影响 → 唯一解释是 OS 窗口本身在动（或页面级 zoom 缩放）。这里 monkey-patch
+  // setBounds/setPosition/center 记调用栈，并监听 move/resize 事件，全部写 fnos-diag.log
+  // （win.move.trace，每窗上限 300 条防刷屏）。定位完根因后可整段删除。
+  try {
+    let __mvN45 = 0;
+    const __mvLog45 = (why) => {
+      if (__mvN45 >= 300) return;
+      __mvN45++;
+      try {
+        const b = win.getBounds();
+        const st = (new Error().stack || '').split('\n').slice(2, 7).join(' | ').slice(0, 420);
+        require('./logger.js').log('info', 'appwin', 'win.move.trace', { params: { why, n: __mvN45, x: b.x, y: b.y, w: b.width, h: b.height, max: !!win.isMaximized(), st } }, __RUN_MODE);
+      } catch (_) {}
+    };
+    const __origSB45 = win.setBounds.bind(win);
+    win.setBounds = function (r) {
+      try { __mvLog45('setBounds:' + (r ? (r.x + ',' + r.y + ',' + r.width + ',' + r.height) : 'null')); } catch (_) {}
+      return __origSB45(r);
+    };
+    if (typeof win.setPosition === 'function') {
+      const __origSP45 = win.setPosition.bind(win);
+      win.setPosition = function (x, y) { __mvLog45('setPosition:' + x + ',' + y); return __origSP45(x, y); };
+    }
+    if (typeof win.center === 'function') {
+      const __origC45 = win.center.bind(win);
+      win.center = function () { __mvLog45('center'); return __origC45(); };
+    }
+    win.on('move', function () { __mvLog45('move-event'); });
+    win.on('resize', function () { __mvLog45('resize-event'); });
+  } catch (_) {}
+
+  // v5.4.28（用户工单：YouTube 窗左上/左下圆角外多出黑直角）——
+  // 改用「不透明窗 + Win32 区域裁剪」：四角由系统直接切掉，页面整块铺 #0f0f0f，
+  // 于是圆角外侧看到的是桌面，而不是窗口底色。半径取自偏好设置：
+  // 上沿跟标题栏四角（barCorner）、下沿跟窗口四角（winCorner），与其它应用窗完全同源。
+  try { require('./logger.js').log('info', 'appwin', 'yt.shape.check', { params: { yt: !!__isYtWin5, plat: process.platform, hasFn: typeof globalThis.__fnApplyWinShape } }, __RUN_MODE); } catch (_) {}
+  if (__isYtWin5 && process.platform === 'win32' && typeof globalThis.__fnApplyWinShape === 'function') {
+    const __ytShapeApply = () => {
+      try {
+        require('./logger.js').log('info', 'appwin', 'yt.shape.enter', {}, __RUN_MODE);
+        const __st = loadSettings() || {};
+        // 与 titlebar-inject.js 的 __tbCornerNorm / __tbCornerRadius 保持完全一致：
+        // 空值归一为 'round-large'（半径 20），否则 main 读到空值会当成方角、
+        // 而页面画的是圆角 → 窗口区域被裁成方、露出底色 = 黑直角。
+        const __cornerNorm = (v) => {
+          if (v === 'round-small' || v === 'round-large' || v === 'half-small' || v === 'half-large' || v === 'square') return v;
+          if (v === 'round') return 'round-large';
+          if (v === 'half') return 'half-large';
+          return 'round-large';
+        };
+        const __cornerRadius = (v) => {
+          const n = __cornerNorm(v);
+          if (n === 'square') return 0;
+          return n.indexOf('small') >= 0 ? 10 : 20;
+        };
+        // 窗口轮廓上沿＝标题栏顶部圆角（barCorner），下沿＝窗口底部圆角（winCorner）。
+        // half/round 对窗口外轮廓无区别（只影响内角），故直接取 cornerRadius。
+        const __top = __cornerRadius(__st.barCorner);
+        const __bot = __cornerRadius(__st.winCorner);
+        try { win.setBackgroundColor('#0f0f0f'); } catch (_) {}
+        // 关键：setShape 的坐标系是**窗口矩形**，而 __shapeRectsFor 用的是 contentBounds，
+        // 两者差一圈不可见的缩放边框（Win11 实测 8px/边）→ 区域偏上偏左，右下露出白边。
+        // 这里按 getBounds() 自己算，并把半径加上边框厚度，让**可见**圆角仍是偏好里的 20px。
+        try {
+          // setShape 的坐标系是窗口外框；而窗口外框比内容区每边多出不可见的缩放边框
+          // （Win11 实测 dx=8、dy=4）。区域只保留内容区，并把半径按内容区来算：
+          // 这样外框那一圈根本不在窗口区域内 → 不会露出 Win11 给无边框窗画的浅色框。
+          const __b = win.getBounds();
+          const __cb = win.getContentBounds();
+          const __dx = Math.max(0, Math.round(__b.x - __cb.x));
+          const __dy = Math.max(0, Math.round(__b.y - __cb.y));
+          const __W = Math.max(1, Math.round(__cb.width));
+          const __H = Math.max(1, Math.round(__cb.height));
+          const __rt = Math.min(__top, Math.floor(Math.min(__W, __H) / 2));
+          const __rb = Math.min(__bot, Math.floor(Math.min(__W, __H) / 2));
+          const __rects = [];
+          if (!__rt && !__rb) {
+            __rects.push({ x: __dx, y: __dy, width: __W, height: __H });
+          } else {
+            const __band = (r, atBottom) => {
+              for (let i2 = 0; i2 < r; i2++) {
+                // 顶部：i2=0 是窗口顶行（距弧心最远，裁最多）；i2=r-1 是弧心所在行（裁 0）
+                // 底部：i2=0 是弧心所在行（裁 0）；i2=r-1 是窗口底行（距弧心最远，裁最多）
+                const dy2 = atBottom ? i2 : (r - i2 - 1);
+                const dx2 = Math.round(r - Math.sqrt(Math.max(0, r * r - dy2 * dy2)));
+                const y = (atBottom ? (__H - r + i2) : i2) + __dy;
+                __rects.push({ x: __dx + dx2, y, width: Math.max(0, __W - 2 * dx2), height: 1 });
+              }
+            };
+            __band(__rt, false);
+            if (__H - __rt - __rb > 0) __rects.push({ x: __dx, y: __dy + __rt, width: __W, height: __H - __rt - __rb });
+            __band(__rb, true);
+          }
+          win.setShape(__rects);
+          require('./logger.js').log('info', 'appwin', 'yt.shape.rects', { params: { top: __rt, bottom: __rb, dx: __dx, dy: __dy, W: __W, H: __H, n: __rects.length } }, __RUN_MODE);
+        } catch (e2) {
+          try { globalThis.__fnApplyWinShape(win, __top, __bot); } catch (_) {}
+          try { require('./logger.js').log('warn', 'appwin', 'yt.shape.fallback', { params: { err: String((e2 && e2.message) || e2) } }, __RUN_MODE); } catch (_) {}
+        }
+        require('./logger.js').log('info', 'appwin', 'yt.shape', { params: { top: __top, bot: __bot, barCorner: String(__st.barCorner || ''), winCorner: String(__st.winCorner || '') } }, __RUN_MODE);
+      } catch (e) {
+        try { require('./logger.js').log('warn', 'appwin', 'yt.shape.fail', { params: { err: String((e && e.message) || e) } }, __RUN_MODE); } catch (_) {}
+      }
+    };
+    ['ready-to-show', 'show', 'resize', 'restore', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']
+      .forEach((ev) => { try { win.on(ev, __ytShapeApply); } catch (_) {} });
+    try { win.webContents.on('did-finish-load', __ytShapeApply); } catch (_) {}
+    [200, 600, 1500, 3000].forEach((ms) => { try { setTimeout(__ytShapeApply, ms); } catch (_) {} });
+  }
+
+  // v5.3.45（用户需求：快捷方式打开的应用，关闭窗口时不要退出，隐藏到托盘，需要时点托盘图标呼出）
+  try {
+    win.on('close', (e) => {
+      try {
+        if (app.isQuitting) return;
+        if (win.__fnAllowClose) return;
+        if (opts && opts.isHome) return;
+        const __on545 = (cachedSettings.hideAppOnClose === undefined) ? true : !!cachedSettings.hideAppOnClose;
+        if (!__on545) return;
+        e.preventDefault();
+        win.__fnHiddenByClose = true;
+        win.hide();
+        try { rebuildTrayMenu(); } catch (_) {}
+        dlog('info', 'appwin.close.hide-tray', {
+          winId: win.id,
+          app: String((opts && (opts.appId || opts.name || opts.title)) || '').slice(0, 40),
+          url: String((() => { try { return win.webContents.getURL(); } catch (_) { return ''; } })()).slice(0, 100),
+        });
+      } catch (_) {}
+    });
+  } catch (_) {}
+
   try {
     win.on('close', () => {
       try {
+        if (win.__fnHiddenByClose) return; // v5.3.45：只是隐藏到托盘，别把页面加载切掉
         const __wc = win.webContents;
         if (__wc && !__wc.isDestroyed()) {
           __wc.stop();
@@ -9415,11 +10799,16 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   // v4.0.87：记住窗口尺寸/位置（拖拽、缩放、关闭时都落盘，600ms 防抖）
   try {
     const __gkey87b = __winGeoKey(url, opts);
+    try { win.__fnGeoKey44 = __gkey87b; win.__fnWinStateMode44 = !!__winStateMode44; } catch (_) {}
     let __geoTimer87 = null;
     const __saveGeo87 = () => {
       try {
-        if (win.isDestroyed() || win.isMinimized() || win.isMaximized() || win.isFullScreen()) return;
-        __winGeoSet(__gkey87b, win.getBounds());
+        if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+        // v5.4.44：最大化也要落盘——存「还原后的 normal 尺寸」+ max 标记，
+        // 否则最大化关闭 → 重开永远是普通态（用户工单③）。
+        const __mx44 = win.isMaximized();
+        const __nb44 = __mx44 ? win.getNormalBounds() : win.getBounds();
+        __winGeoSet(__gkey87b, __nb44, __mx44);
       } catch (_) {}
     };
     const __debounce87 = () => { try { clearTimeout(__geoTimer87); } catch (_) {} __geoTimer87 = setTimeout(__saveGeo87, 600); };
@@ -9484,7 +10873,9 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   // 这条表头隐藏掉，避免出现「两条标题栏叠在一起」（v4.0.9 当初跳过注入的原因）。
   // 页面表头由 appview 容器在**主框架**渲染（AppLayout 直接挂在 #root 下），insertCSS 只作用于
   // 主框架，不会误伤应用 iframe 内部的工具栏；SPA 内跳转后重新插一次。
-  if (__embedAuto) {
+  // v5.4.33：模块窗（__modAnchor533）同样要隐藏这条表头——它现在走标准自绘栏，
+  // 页面自带表头若还留着就是「双标题栏」。
+  if (__embedAuto || __modAnchor533) {
     try {
       const __hideEmbedPageBar = (why) => {
         try { win.webContents.insertCSS('[class*="app-layout--header"]{display:none !important}').catch(() => {}); } catch (_) {}
@@ -9513,6 +10904,10 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     const __recenter41 = (tag) => {
       try {
         if (!win || win.isDestroyed()) return;
+        // v5.4.44：最大化/全屏时不重排（会把最大化窗口挪成普通窗）；快捷方式窗若本来就有存档位置，
+        // 也不再被 120ms/300ms 的落位自校正覆盖（历史现象：geo87 刚恢复 360,180 就被 recenter43 改掉）。
+        if (win.isMaximized() || win.isFullScreen()) return;
+        if (!__winStateMode44 && __hasStoredGeo44) return;
         const base = __mainContentRect41();
         const b = win.getBounds();
         const w = Math.min(b.width, base.w);
@@ -9536,6 +10931,16 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     };
     try { win.once('ready-to-show', () => setTimeout(() => __recenter41('rts'), 120)); } catch (_) {}
     try { win.once('show', () => setTimeout(() => __recenter41('show'), 300)); } catch (_) {}
+    // v5.4.44（用户工单④）：内嵌窗「最大化还原后默认居中」——还原后按当下主窗画布重算居中。
+    try { if (__winStateMode44) win.on('unmaximize', () => { setTimeout(() => __recenter41('unmax'), 90); }); } catch (_) {}
+    // v5.4.44（用户工单③）：上次是最大化 → 本次按最大化打开。
+    if (__geoMax44) {
+      try {
+        win.once('ready-to-show', () => { try { if (win && !win.isDestroyed()) win.maximize(); } catch (_) {} });
+        setTimeout(() => { try { if (win && !win.isDestroyed() && !win.isMaximized()) win.maximize(); } catch (_) {} }, 300);
+        dlog('info', 'appwin.max44', { winId: win.id, mode: 'restore-maximized' });
+      } catch (_) {}
+    }
   }
 
   // v2.0.0：为每个子应用窗口设置独立 AppUserModelId，避免 Windows 任务栏图标合并/空白
@@ -9633,6 +11038,19 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   const __t0 = Date.now();
   dlog && dlog('info', 'appwin.create', { app: __appLabel, winId: win.id, url: String(url || '').slice(0, 120) });
   try {
+    // v5.3.10 诊断：第三方 FPK（如抖音）在窗口内被重定向到 NAS 主页面时，需要看清是谁改的 URL。
+    // 只记日志，不改行为；定位完可保留（成本极低）。
+    try {
+      win.webContents.on('did-start-navigation', (_e, navUrl, isInPlace, isMainFrame) => {
+        try { dlog && dlog('info', 'appnav.start', { app: __appLabel, winId: win.id, url: String(navUrl).slice(0, 180), inPlace: !!isInPlace, main: !!isMainFrame }); } catch (_) {}
+      });
+      win.webContents.on('will-navigate', (_e, navUrl) => {
+        try { dlog && dlog('info', 'appnav.will-navigate', { app: __appLabel, winId: win.id, url: String(navUrl).slice(0, 180) }); } catch (_) {}
+      });
+      win.webContents.on('will-redirect', (_e, navUrl) => {
+        try { dlog && dlog('info', 'appnav.will-redirect', { app: __appLabel, winId: win.id, url: String(navUrl).slice(0, 180) }); } catch (_) {}
+      });
+    } catch (_) {}
     win.webContents.on('did-start-loading', () => {
       try {
         const __prevNavStart = win.__appNavStart || 0;
@@ -9668,6 +11086,17 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
           const pageUrl = win.webContents.getURL();
           if (pageUrl && pageUrl.startsWith('file://')) {
             win.webContents.insertCSS(APP_UI_INJECT_CSS).catch(() => {});
+          } else if (/^https?:/i.test(pageUrl) && (/\/app\/youtube(\/|\?|$)/i.test(pageUrl) || /:34530(\/|$)/.test(pageUrl) || /(^|\.)youtube\.com$/i.test((() => { try { return new URL(pageUrl).hostname; } catch (_) { return ''; } })()))) {
+            // v5.3.52：飞牛版 YouTube 1.1.6 的 style.css 只有 .veil{display:flex}，缺 .veil[hidden]{display:none}，
+            // 于是 hideVeil() 设了 hidden 也盖不住遮罩——窗口永远停在「正在连接 YouTube…」。
+            try { win.webContents.insertCSS('.veil[hidden]{display:none !important}').catch(() => {}); } catch (_) {}
+            // v5.4.1（CLIENT-HANDOFF §10.2 / §10.3）：YouTube 直连窗的布局复位。
+            // 病因：自绘标题栏给第三方页用的是「body 当滚动容器」那套（html overflow:hidden +
+            // body 固定高度 + overflow-y:auto），而 YouTube 的无限滚动监听的是 window 滚动、
+            // 顶栏 #masthead-container 是 position:fixed；结果：① 文档不可滚 → 首页只出 3 条推荐；
+            // ② masthead 贴 y=0 被 34px 标题栏压住。这里把滚动交还给 document，并把 masthead
+            // 与 YouTube 自己的 --ytd-masthead-height 一起下移一个标题栏高度。
+            try { __ytLayoutFix(win); } catch (_) {}
           }
         }
       } catch (_) {}
@@ -11259,7 +12688,7 @@ function __armMainHealth(reason) {
       "var t=(b.innerText||'').replace(/\\s+/g,'');" +
       "var app=document.querySelector('webview,iframe,#app,.app-container,[class*=desktop]');" +
       "var dw=document.documentElement?document.documentElement.clientWidth:0;var bw=b.clientWidth||0;" +
-      "return {len:t.length,hasApp:!!app,dw:dw,bw:bw};}catch(_){return {e:1};}})()";
+      "return {len:t.length,hasApp:!!app,dw:dw,bw:bw,rs:String(document.readyState||'')};}catch(_){return {e:1};}})()";
     const __check = function (tag) {
       try {
         if (!win || win.isDestroyed()) return;
@@ -11268,9 +12697,15 @@ function __armMainHealth(reason) {
         if (!/^https?:/i.test(u)) return;
         // 登录页内容天然极少（输入框+按钮），绝不能当白板处理，否则会顶掉登录页
         if (/\/login([\/?#]|$)/i.test(u)) return;
+        // v5.3.40：页面还在加载（SPA 尚未挂载）时绝不能判白板——重启后那一刻
+        // 主窗刚 boot（boot 日志与 error-page 日志只差 130ms），旧逻辑直接把正常页面换成错误页。
+        let __loading = false;
+        try { __loading = !!win.webContents.isLoading(); } catch (_) { __loading = false; }
+        if (__loading) { setTimeout(function () { __check('again-' + tag); }, 3000); return; }
         win.webContents.executeJavaScript(__probe).then(function (r) {
           try {
             if (!r || typeof r !== 'object' || r.e) return;
+            if (r.rs && r.rs !== 'complete') { setTimeout(function () { __check('rs-' + tag); }, 3000); return; }
             const blank = (Number(r.len) < 30) && !r.hasApp;
             const widthBad = (Number(r.dw) > 0 && Number(r.bw) > 0 && Math.abs(Number(r.dw) - Number(r.bw)) > 8);
             fnosLog('info', 'mainhealth', 'check', {
@@ -11985,6 +13420,11 @@ function ensureTray() {
   // v2.4.0（需求第一部分-3）：托盘创建日志（关键节点，含图标状态参数）
   try { require('./logger.js').log('info', 'tray', 'tray created', { params: { iconEmpty: iconImage.isEmpty() } }, __RUN_MODE); } catch (_) {}
   tray.on('click', () => {
+    // v5.3.45：有被隐藏的应用窗口时，单击托盘先把最近隐藏的那个调出来
+    try {
+      const __hid = __hiddenAppEntries();
+      if (__hid.length) { __showAppEntry(__hid[__hid.length - 1], 'tray-click'); return; }
+    } catch (_) {}
     if (isCompletelyHidden) {
       restoreFromCompletelyHidden();
       return;
@@ -12035,12 +13475,59 @@ function ensureTray() {
   return tray;
 }
 
+// v5.3.45：被「关闭即隐藏」收进托盘的应用窗
+function __hiddenAppEntries() {
+  try {
+    return appWindows.filter((e) => e && e.win && !e.win.isDestroyed() && !e.isHome && !e.isMain && !e.win.isVisible());
+  } catch (_) { return []; }
+}
+function __showAppEntry(e, why) {
+  try {
+    if (!e || !e.win || e.win.isDestroyed()) return false;
+    try { if (e.win.isMinimized()) e.win.restore(); } catch (_) {}
+    e.win.show();
+    try { e.win.focus(); e.win.moveTop(); } catch (_) {}
+    try { require('./logger.js').log('info', 'appwin', 'show.from-tray', { why: String(why || ''), winId: e.win.id, title: String(e.title || '').slice(0, 40) }, __RUN_MODE); } catch (_) {}
+    try { rebuildTrayMenu(); } catch (_) {}
+    return true;
+  } catch (_) { return false; }
+}
+
 function rebuildTrayMenu() {
   // v2.4.0（需求 2.3 / 2.8）：托盘菜单固定 2 项——【显示主界面】【退出程序】，不增加多余菜单项。
   // 原多级菜单（已打开的程序/下载/账号切换/锁定/设置）按需求"约束固定，不允许改动业务逻辑"收敛，
   // 功能入口统一收进主界面；锁定/完全隐藏状态的恢复逻辑合并进【显示主界面】（行为不变）。
   if (!tray) return;
   const items = [];
+  // v5.3.45：被隐藏的应用排在菜单最前，方便直接点回来
+  try {
+    const __hid = __hiddenAppEntries();
+    if (__hid.length) {
+      items.push({
+        label: '已隐藏的应用（' + __hid.length + '）',
+        submenu: __hid.map((e) => ({
+          label: String(e.title || '应用').slice(0, 40),
+          submenu: [
+            { label: '显示窗口', click: () => __showAppEntry(e, 'menu') },
+            {
+              label: '关闭应用（真正退出）',
+              click: () => {
+                try { e.win.__fnAllowClose = true; e.win.close(); } catch (_) {}
+                try { setTimeout(() => { try { rebuildTrayMenu(); } catch (_) {} }, 300); } catch (_) {}
+              },
+            },
+          ],
+        })),
+      });
+      items.push({
+        label: '关闭全部隐藏的应用（' + __hid.length + '）',
+        click: () => {
+          __hid.forEach((e) => { try { e.win.__fnAllowClose = true; e.win.close(); } catch (_) {} });
+          try { setTimeout(() => { try { rebuildTrayMenu(); } catch (_) {} }, 400); } catch (_) {}
+        },
+      });
+    }
+  } catch (_) {}
   items.push({
     label: '显示主界面',
     click: () => {
@@ -12226,6 +13713,770 @@ async function __syncDesktopAppsToIconMgr(reason) {
     __deskSync.busy = false;
   }
 }
+
+
+// —— 微信（飞牛版）本机对接：菜单动作（v5.3.15）——
+function __wechatFindWin() {
+  try {
+    const wins = BrowserWindow.getAllWindows();
+    for (const w of wins) {
+      try {
+        if (w.isDestroyed()) continue;
+        const u = String(w.webContents.getURL() || '');
+        const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
+        if (m) {
+          const port = Number(m[2]);
+          if ((port >= 6080 && port <= 6090 && port !== 6082) || /wechat|微信/i.test(String(w.__fnAppId || ''))) return w;
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return null;
+}
+function __wechatEnsureBridge() {
+  try {
+    const br = require('./wechat-bridge.js');
+    const has = br.anyBridge();
+    if (has) return has;
+    const w = __wechatFindWin();
+    if (!w) return null;
+    const u = String(w.webContents.getURL() || '');
+    const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
+    if (!m) return null;
+    br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 });
+    return br.anyBridge();
+  } catch (_) {
+    return null;
+  }
+}
+// —— v5.4.7：远端微信「另存为」→ 本机资源管理器 ——
+const __wxExportSeen = new Set();
+let __wxExportBusy = false;
+function __wxExportPollStart() {
+  if (__wxExportPollStart.__on) return;
+  __wxExportPollStart.__on = true;
+  setInterval(async () => {
+    if (__wxExportBusy) return;
+    const w = __wechatFindWin();
+    if (!w || w.isDestroyed()) return;
+    let br = null;
+    try { br = __wechatEnsureBridge(); } catch (_) { br = null; }
+    if (!br) return;
+    __wxExportBusy = true;
+    try {
+      const bm = require('./wechat-bridge.js');
+      const r = await bm.listExports();
+      for (const it of (r.items || [])) {
+        const id = String(it.id || it.name || '');
+        if (!id || __wxExportSeen.has(id)) continue;
+        if (__wxExportSeen.size > 200) __wxExportSeen.clear();
+        __wxExportSeen.add(id);
+        try { __wxLog('info', 'save.dlq', { name: it.name, size: it.size }); } catch (_) {}
+        let res = null;
+        let tmp = null;
+        try {
+          const fd = await bm.fetchExport(id, it.name);
+          if (fd && fd.ok) {
+            tmp = fd.path;
+            res = await bm.saveAs(tmp, w);
+          } else {
+            res = { ok: false, reason: (fd && fd.reason) || 'fetch-failed' };
+          }
+        } catch (_) { res = null; }
+        if (tmp) { try { require('fs').unlinkSync(tmp); } catch (_) {} }
+        try { await bm.exportDone(id); } catch (_) {}
+        try { __wxLog('info', 'save.dlq-done', { name: it.name, ok: !!(res && res.ok), canceled: !!(res && res.canceled) }); } catch (_) {}
+      }
+    } catch (_) {
+    } finally {
+      __wxExportBusy = false;
+    }
+  }, 2500);
+}
+try { __wxExportPollStart(); } catch (_) {}
+// —— v5.4.7：微信收到文件 → 桌面右下弹出「拖我到桌面 / 另存为 / 打开」小卡片 ——
+// 远端 Linux 微信不发起系统级拖拽（XDND 无源），所以本机侧用真正的本地 startDrag 给用户拖。
+const __wxCards = [];
+function __wxCardReap() {
+  for (let i = __wxCards.length - 1; i >= 0; i--) {
+    try { if (__wxCards[i].isDestroyed()) __wxCards.splice(i, 1); } catch (_) { __wxCards.splice(i, 1); }
+  }
+}
+function __wxCardPos() {
+  let wa = null;
+  try { wa = require('electron').screen.getPrimaryDisplay().workArea; } catch (_) {}
+  if (!wa) wa = { x: 0, y: 0, width: 1280, height: 800 };
+  const i = __wxCards.length;
+  return { x: Math.round(wa.x + wa.width - 364), y: Math.round(wa.y + wa.height - 112 - i * 104) };
+}
+function __wxFileCard(name, absPath) {
+  try {
+    __wxCardReap();
+    if (__wxCards.length >= 3) { try { __wxCards[0].close(); } catch (_) {} }
+    const f = path.join(app.getPath('userData'), 'wxcard.html');
+    const html = [
+      '<!doctype html><meta charset="utf-8"><style>',
+      'html,body{margin:0;padding:0;background:transparent;overflow:hidden;font:13px/1.4 "Microsoft YaHei",sans-serif}',
+      '#c{display:flex;flex-direction:column;justify-content:center;gap:6px;height:92px;margin:2px;border-radius:12px;background:rgba(28,28,30,.94);color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:10px 12px;box-sizing:border-box;-webkit-app-region:drag}',
+      '#d{display:flex;align-items:center;gap:8px;cursor:grab;overflow:hidden}',
+      '#n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}',
+      '#h{opacity:.62;font-size:11px}',
+      '#b{display:flex;gap:6px;-webkit-app-region:no-drag}',
+      'button{flex:1;border:0;border-radius:7px;padding:5px 0;font-size:12px;cursor:pointer;background:#3a3a3c;color:#fff}',
+      '#s{background:#2f9e63}#x{flex:0 0 30px;background:#48484a}',
+      '</style><div id="c"><div id="d" draggable="true"><span style="font-size:18px">📄</span><div style="overflow:hidden"><div id="n"></div><div id="h">按住拖到桌面或资源管理器</div></div></div>',
+      '<div id="b"><button id="s">另存为…</button><button id="o">打开</button><button id="x">✕</button></div></div>',
+      '<script>',
+      'const {ipcRenderer}=require("electron");const q=new URLSearchParams(location.search);',
+      'const nm=q.get("name")||"",p=q.get("path")||"";document.getElementById("n").textContent=nm;',
+      'document.getElementById("d").addEventListener("dragstart",function(e){e.preventDefault();ipcRenderer.send("wxcard:drag",p);});',
+      'document.getElementById("s").onclick=function(){ipcRenderer.send("wxcard:save",p);};',
+      'document.getElementById("o").onclick=function(){ipcRenderer.send("wxcard:open",p);};',
+      'document.getElementById("x").onclick=function(){ipcRenderer.send("wxcard:close");};',
+      'setTimeout(function(){ipcRenderer.send("wxcard:close");},60000);',
+      '</' + 'script>',
+    ].join('');
+    fs.writeFileSync(f, html, 'utf8');
+    const p = __wxCardPos();
+    const w = new BrowserWindow({
+      x: p.x, y: p.y, width: 364, height: 100, frame: false, transparent: true, resizable: false,
+      alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+      webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },
+    });
+    try { w.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+    w.loadFile(f, { query: { name: String(name || ''), path: String(absPath || '') } });
+    __wxCards.push(w);
+    __wxLog('info', 'card.show', { name: String(name || ''), path: String(absPath || '') });
+    setTimeout(() => { try { if (!w.isDestroyed()) w.close(); } catch (_) {} }, 60000);
+  } catch (e) {
+    __wxLog('warn', 'card.throw', { err: String((e && e.message) || e) });
+  }
+}
+try { global.__wxOnIncoming = __wxFileCard; } catch (_) {}
+try {
+  ipcMain.on('wxcard:drag', (evt, p) => {
+    try {
+      const abs = __wxResolveDragPath(p);
+      if (!abs) { __wxLog('warn', 'card.drag-reject', { path: String(p || '').slice(0, 300) }); return; }
+      let icon = null;
+      try { icon = nativeImage.createFromPath(ICON_PNG); } catch (_) {}
+      const item = { files: [abs] };
+      if (icon && !icon.isEmpty()) item.icon = icon;
+      evt.sender.startDrag(item);
+      __wxLog('info', 'card.drag', { path: abs });
+    } catch (e) { __wxLog('warn', 'card.drag-throw', { err: String((e && e.message) || e) }); }
+  });
+  ipcMain.on('wxcard:save', (evt, p) => {
+    const abs = __wxResolveDragPath(p);
+    try {
+      const w2 = __wechatFindWin();
+      if (abs) require('./wechat-bridge.js').saveAs(abs, w2).catch(() => {});
+    } catch (_) {}
+    try { BrowserWindow.fromWebContents(evt.sender).close(); } catch (_) {}
+  });
+  ipcMain.on('wxcard:open', (evt, p) => {
+    try { const abs = __wxResolveDragPath(p); if (abs) require('./wechat-bridge.js').openPath(abs); } catch (_) {}
+  });
+  ipcMain.on('wxcard:close', (evt) => {
+    try { BrowserWindow.fromWebContents(evt.sender).close(); } catch (_) {}
+  });
+} catch (_) {}
+// —— v5.4.37：微信窗 Ctrl+V 主进程兜底 ——
+// 页面侧 preload 的 keydown 在部分布局/焦点情况下收不到（实测单位机一整天 clip-paste=0），
+// 改用 webContents.before-input-event，键盘事件在进入渲染进程之前就在这里，最可靠。
+let __wxPasteBypassMainTs = 0;
+const __wxPasteKeyAttached = new WeakSet();
+function __wxAttachPasteKey(wc) {
+  try {
+    if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) return;
+    if (__wxPasteKeyAttached.has(wc)) return;
+    __wxPasteKeyAttached.add(wc);
+    wc.on('before-input-event', (ev, input) => {
+      try {
+        if (!input || input.type !== 'keyDown') return;
+        if (!(input.control || input.meta)) return;
+        if (input.alt || input.shift) return;
+        if (String(input.key || '').toLowerCase() !== 'v') return;
+        if ((Date.now() - __wxPasteBypassMainTs) < 1500) return;   // 我们自己合成给 Selkies 的原生粘贴，放过
+        ev.preventDefault();
+        __wxLog('info', 'paste.key', { via: 'before-input-event' });
+        __wechatPasteAuto().catch(() => {});
+      } catch (_) {}
+    });
+    __wxLog('info', 'paste.key-hooked', {});
+  } catch (e) {
+    __wxLog('warn', 'paste.key-hook-throw', { err: String((e && e.message) || e) });
+  }
+}
+
+try {
+  ipcMain.on('wechat:preload-ready', (e, href, argv) => {
+    try { require('./logger.js').log('info', 'wechat', 'preload.ready', { params: { href: String(href || '').slice(0, 120), argv: String(argv || '').slice(0, 200) } }, __RUN_MODE); } catch (_) {}
+    try {
+      // 只有微信窗（Selkies :608x）才接管 Ctrl+V，别把主窗的普通粘贴也劫走
+      if (/:608\d\//.test(String(href || '')) || /wechat|微信/i.test(String(href || ''))) __wxAttachPasteKey(e.sender);
+    } catch (_) {}
+  });
+  ipcMain.on('wechat:dbg', (e, d) => {
+    try { require('./logger.js').log('info', 'wechat', 'drag.dbg', { params: d || {} }, __RUN_MODE); } catch (_) {}
+  });
+  ipcMain.on('wechat:drop', (evt, paths) => {
+    try {
+      const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
+      if (!list.length) return;
+      require('./logger.js').log('info', 'wechat', 'drop.files', { params: { count: list.length, first: String(list[0]).slice(0, 160) } }, __RUN_MODE);
+      const br = __wechatEnsureBridge();
+      if (br) br.sendFiles(list).catch(() => {});
+    } catch (_) {}
+  });
+} catch (_) {}
+
+async function __wechatMenuSend() {
+  const br = __wechatEnsureBridge();
+  if (!br) {
+    try {
+      await dialog.showMessageBox({ type: 'info', message: '请先在飞牛桌面里打开「微信」', detail: '微信窗口打开后，这个菜单才能把本机文件发到微信里。', buttons: ['知道了'] });
+    } catch (_) {}
+    return;
+  }
+  try {
+    const files = await br.askFiles();
+    if (files && files.length) {
+      const r = await br.sendFiles(files);
+      try { require('./logger.js').log('info', 'wechat', 'menu.send', { params: { uploaded: (r && r.uploaded) || [] } }, __RUN_MODE); } catch (_) {}
+      if (!r || !r.uploaded || !r.uploaded.length) {
+        try { await dialog.showMessageBox({ type: 'warning', message: '文件已选中但上传失败', detail: '请检查微信容器是否在运行（应用中心 → 微信）。', buttons: ['知道了'] }); } catch (_) {}
+      }
+    }
+  } catch (e) {
+    try { require('./logger.js').log('warn', 'wechat', 'menu.send-throw', { params: { err: String(e && e.message) } }, __RUN_MODE); } catch (_) {}
+  }
+}
+async function __wechatMenuRestore() {
+  const br = __wechatEnsureBridge();
+  if (!br) {
+    try { await dialog.showMessageBox({ type: 'info', message: '请先在飞牛桌面里打开「微信」', buttons: ['知道了'] }); } catch (_) {}
+    return;
+  }
+  try { await br.restoreWindows(); } catch (_) {}
+}
+async function __wechatMenuOpenDir() {
+  try {
+    const dir = path.join(app.getPath('downloads'), '微信助手');
+    fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
+  } catch (_) {}
+}
+
+// ============================ v5.4：微信剪贴板上行 / 右键菜单 / 另存为 ============================
+// 上行（本机 → 微信）：preload 只发 'wechat:paste' / 'wechat:menu'，读剪贴板与分流都在这里做：
+//   文件 → 复用既有 wechat:drop 管线（__wechatEnsureBridge().sendFiles）；
+//   图片 → 存 %TEMP%\wxpaste-<ts>.png，POST /api/clip/image?name=...（body 原始 png）；
+//   文字 → POST /api/clip/text {text}（侧车 xclip + ctrl+v，中文不丢字）。
+// 侧车未升级（/api/clip/text 404）时文字回退为「页面原生粘贴」：通知 preload 放过这一次按键，
+// 再给 webContents 注入 Ctrl+V —— 保证 Selkies 转发到远端的旧通路仍然可用。
+const __WX_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
+
+/** 取桥（await 版）：首次粘贴时桥可能还没 startFor 完，等一下再拿 */
+async function __wechatBridgeAsync() {
+  try {
+    const br = require('./wechat-bridge.js');
+    const has = br.anyBridge();
+    if (has) return has;
+    const w = __wechatFindWin();
+    if (!w) return null;
+    const u = String(w.webContents.getURL() || '');
+    const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
+    if (!m) return null;
+    const started = await br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 });
+    return started || br.anyBridge();
+  } catch (_) { return null; }
+}
+
+function __wxLog(level, msg, params) {
+  try { require('./logger.js').log(level, 'wechat', msg, params ? { params } : undefined, __RUN_MODE); } catch (_) {}
+}
+function __wxNotify(title, body, onClick) {
+  try {
+    const N = require('electron').Notification;
+    if (N && (typeof N.isSupported !== 'function' || N.isSupported())) {
+      const n = new N({ title: String(title), body: String(body || ''), silent: false });
+      if (typeof onClick === 'function') { n.on('click', () => { try { onClick(); } catch (_) {} }); }
+      n.show();
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// —— v5.4 剪贴板三态读取（Electron 44：clipboard API 全异步）——
+// 版本事实：Electron 44(clipboard) 只有 has/read/readText/write/writeText，全部返回 Promise，
+// 没有 readBuffer / availableFormats / readImage / writeImage。
+// 旧同步写法拿到的是 Promise 对象：文字上行曾把 "[object Promise]" 发进微信，文件检测恒为空。
+const __WX_CLIP_IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|bmp|webp)$/i;
+
+function __wxPushPath(out, p) {
+  const t = String(p == null ? '' : p).replace(/\u0000/g, '').replace(/\uFFFD/g, '').trim();
+  if (t && __WX_PATH_RE.test(t) && out.indexOf(t) < 0) out.push(t);
+}
+/** FileNameW：UTF-16LE，多路径以 \u0000 分隔 */
+function __wxPushFileNames(out, s) {
+  String(s || '').split('\u0000').forEach((p) => __wxPushPath(out, p));
+}
+/** text/uri-list：每行一个 file:// URL，# 开头为注释 */
+function __wxPushUriList(out, s) {
+  String(s || '').split(/\r?\n/).forEach((line) => {
+    const ln = line.trim();
+    if (!ln || ln.charAt(0) === '#') return;
+    if (!/^file:\/\//i.test(ln)) return;
+    let rest = ln.replace(/^file:\/\//i, '');
+    try { rest = decodeURIComponent(rest); } catch (_) {}
+    if (/^localhost\//i.test(rest)) rest = rest.slice('localhost'.length + 1);   // file://localhost/C:/x → /C:/x
+    if (/^\/[A-Za-z]:/.test(rest)) rest = rest.slice(1).replace(/[\\/]+/g, '\\'); // file:///C:/x → C:\x
+    else if (rest.charAt(0) !== '/' && rest.charAt(0) !== '\\') rest = '\\\\' + rest.replace(/[\\/]+/g, '\\'); // UNC
+    else rest = rest.replace(/[\\/]+/g, '\\');
+    __wxPushPath(out, rest);
+  });
+}
+
+/**
+ * 一次性读取本机剪贴板三态（files / image / text），全部走 Electron 44 异步 API。
+ * 图片字节按需取（菜单只需要知道有没有图，不必为了右键把几十 MB 图片读进内存）。
+ * @returns {Promise<{files:string[], imageMime:string, readImage:function():Promise<{buf:Buffer,mime:string}|null>, text:string}>}
+ */
+async function __wxClipState() {
+  const st = { files: [], imageMime: '', readImage: null, text: '' };
+  let items = [];
+  try {
+    if (typeof clipboard.read === 'function') items = (await clipboard.read()) || [];
+  } catch (e) {
+    __wxLog('warn', 'clip.read-throw', { err: String((e && e.message) || e) });
+  }
+  let imgItem = null;
+  for (const it of items) {
+    const types = (it && Array.isArray(it.types)) ? it.types : [];
+    // 文件：FileNameW 优先（注意类型名可能是 'osclipboard;format="FileNameW"'）
+    const tw = types.find((t) => /filenamew/i.test(String(t)));
+    if (tw) {
+      try {
+        const blob = await it.getType(tw);
+        __wxPushFileNames(st.files, Buffer.from(await blob.arrayBuffer()).toString('utf16le'));
+      } catch (_) {}
+    }
+    // 文件兜底：text/uri-list
+    if (!st.files.length) {
+      const tu = types.find((t) => /^text\/uri-list$/i.test(String(t)));
+      if (tu) {
+        try {
+          const blob = await it.getType(tu);
+          __wxPushUriList(st.files, Buffer.from(await blob.arrayBuffer()).toString('utf8'));
+        } catch (_) {}
+      }
+    }
+    // 图片：只记 mime，字节在 readImage() 里再取
+    if (!imgItem) {
+      const mime = types.find((t) => __WX_CLIP_IMAGE_MIME_RE.test(String(t)));
+      if (mime) { imgItem = it; st.imageMime = String(mime); }
+    }
+  }
+  // FileName（ANSI）最后兜底：中文路径可能乱码，仅在 FileNameW / uri-list 都取不到时使用
+  if (!st.files.length) {
+    for (const it of items) {
+      const types = (it && Array.isArray(it.types)) ? it.types : [];
+      const tf = types.find((t) => /filename$/i.test(String(t)));
+      if (!tf) continue;
+      try {
+        const blob = await it.getType(tf);
+        __wxPushFileNames(st.files, Buffer.from(await blob.arrayBuffer()).toString('utf8'));
+      } catch (_) {}
+      if (st.files.length) break;
+    }
+  }
+  // 文字（异步）
+  try {
+    if (typeof clipboard.readText === 'function') st.text = String((await clipboard.readText()) || '');
+  } catch (e) {
+    __wxLog('warn', 'clip.readtext-throw', { err: String((e && e.message) || e) });
+  }
+  st.readImage = async () => {
+    try {
+      if (imgItem) {
+        const blob = await imgItem.getType(st.imageMime);
+        const buf = Buffer.from(await blob.arrayBuffer());
+        if (buf && buf.length) return { buf, mime: st.imageMime };
+      }
+      // 旧 API 兜底（Electron 44 已删，保留不伤）
+      if (typeof clipboard.readImage === 'function') {
+        const img = clipboard.readImage();
+        if (img && !img.isEmpty()) {
+          const png = img.toPNG();
+          if (png && png.length) return { buf: png, mime: 'image/png' };
+        }
+      }
+    } catch (e) {
+      __wxLog('warn', 'clip.image-throw', { err: String((e && e.message) || e) });
+    }
+    return null;
+  };
+  return st;
+}
+
+/** 读剪贴板图片（async） */
+async function __wxReadClipImage() {
+  try { return await (await __wxClipState()).readImage(); } catch (_) { return null; }
+}
+
+/** 文件 → 复用既有 wechat:drop 管线（上传 + 触发挂到输入框，不自动发送） */
+async function __wxPasteFiles(files) {
+  const list = (files || []).filter(Boolean);
+  if (!list.length) return false;
+  const br = await __wechatBridgeAsync();
+  if (!br) {
+    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
+    return false;
+  }
+  __wxLog('info', 'paste.files', { n: list.length, first: String(list[0]).slice(0, 160) });
+  const r = await br.sendFiles(list);
+  const ok = !!(r && r.uploaded && r.uploaded.length);
+  __wxNotify('飞牛版微信', ok ? `已粘贴 ${r.uploaded.length} 个文件到微信（按回车发送）` : '文件粘贴失败：请确认微信容器在运行');
+  return ok;
+}
+
+/** 图片 → 存临时 png → POST /api/clip/image */
+async function __wxPasteImage(imgMaybe) {
+  const br = await __wechatBridgeAsync();
+  if (!br) {
+    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
+    return false;
+  }
+  const img = imgMaybe || await __wxReadClipImage();
+  if (!img || !img.buf || !img.buf.length) return false;
+  // 侧车 /api/clip/image 只校验 PNG magic（非 PNG 返回 415）→ 一律先转干净 PNG 再 POST
+  let buf = img.buf;
+  const srcMime = String(img.mime || '');
+  const looksPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  if ((srcMime && !/^image\/png$/i.test(srcMime)) || !looksPng) {
+    try {
+      const ni = nativeImage.createFromBuffer(buf);
+      const png = (ni && !ni.isEmpty()) ? ni.toPNG() : null;
+      if (png && png.length) {
+        __wxLog('info', 'paste.image-to-png', { from: srcMime || 'unknown', fromBytes: buf.length, toBytes: png.length });
+        buf = png;
+      } else {
+        __wxNotify('飞牛版微信', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
+        return false;
+      }
+    } catch (e) {
+      __wxLog('warn', 'paste.image-convert-throw', { err: String((e && e.message) || e), mime: srcMime });
+      __wxNotify('飞牛版微信', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
+      return false;
+    }
+  }
+  const stamp = Date.now();
+  const name = `paste-${stamp}.png`;
+  let tmp = '';
+  try {
+    tmp = path.join(os.tmpdir(), `wxpaste-${stamp}.png`);
+    fs.writeFileSync(tmp, buf);
+  } catch (_) { tmp = ''; }
+  const r = await br.postImage(buf, name);
+  if (tmp) setTimeout(() => { try { fs.unlinkSync(tmp); } catch (_) {} }, 10000);
+  if (r && r.ok) {
+    __wxNotify('飞牛版微信', '已粘贴 1 张图片到微信（按回车发送）');
+    return true;
+  }
+  // 侧车未升级：从本机剪贴板拿不到等效回退 → 明确提示，不假死
+  const reason = (r && r.json && r.json.reason) || (r && r.status ? ('HTTP ' + r.status) : '容器未响应');
+  __wxNotify('飞牛版微信', '图片粘贴失败：' + String(reason).slice(0, 80));
+  return false;
+}
+
+/** 文字 → POST /api/clip/text；失败回退「页面原生粘贴」（Selkies 转发到远端） */
+async function __wxPasteText(text) {
+  const t = String(text == null ? '' : text);
+  if (!t) return false;
+  const br = await __wechatBridgeAsync();
+  if (!br) {
+    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
+    return false;
+  }
+  const r = await br.postText(t);
+  if (r && r.ok) {
+    __wxNotify('飞牛版微信', `已粘贴文字到微信（${t.length} 字，按回车发送）`);
+    return true;
+  }
+  // 回退：旧侧车没有 /api/clip/text 时，让 Selkies 的原生 Ctrl+V 通路照旧工作
+  try {
+    const w = br.win;
+    if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
+      safeSend(w, 'wechat:paste-bypass');
+      __wxPasteBypassMainTs = Date.now();
+      w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'v', modifiers: ['control'] });
+      w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'v', modifiers: ['control'] });
+      __wxLog('info', 'paste.text-fallback-native', { chars: t.length, status: r && r.status });
+      return null;
+    }
+  } catch (e) {
+    __wxLog('warn', 'paste.text-fallback-throw', { err: String((e && e.message) || e) });
+  }
+  __wxNotify('飞牛版微信', '文字粘贴失败：' + String((r && r.json && r.json.reason) || (r && r.status ? 'HTTP ' + r.status : '容器未响应')).slice(0, 80));
+  return false;
+}
+
+// 同一按键可能被多个 frame（nodeIntegrationInSubFrames）各报一次 → 250ms 内只处理一次
+let __wxPasteLastTs = 0;
+async function __wechatPasteAuto() {
+  const now = Date.now();
+  if (now - __wxPasteLastTs < 250) return null;
+  __wxPasteLastTs = now;
+  let st = null;
+  try { st = await __wxClipState(); } catch (_) { st = null; }
+  if (st && st.files.length) return __wxPasteFiles(st.files);
+  const img = st ? await st.readImage() : await __wxReadClipImage();
+  if (img) return __wxPasteImage(img);
+  let text = '';
+  if (st) text = String(st.text || '');
+  else { try { text = String((await clipboard.readText()) || ''); } catch (_) {} }
+  if (text) return __wxPasteText(text);
+  return null;
+}
+
+async function __wechatContextMenu(evt, sx, sy, cx, cy) {
+  let win = null;
+  try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
+  if (!win || win.isDestroyed()) return;
+  // 三态检测全部走 Electron 44 异步 API（旧同步写法让菜单项永远缺失/内容错误）
+  let st = { files: [], imageMime: '', text: '' };
+  try { st = await __wxClipState(); } catch (_) {}
+  const files = st.files || [];
+  const hasImg = !!st.imageMime;
+  const text = String(st.text || '');
+  const tmpl = [];
+  tmpl.push({ label: '粘贴（自动识别）', click: () => { __wechatPasteAuto().catch(() => {}); } });
+  if (files.length) tmpl.push({ label: `粘贴 ${files.length} 个文件到微信`, click: () => { __wxPasteFiles(files).catch(() => {}); } });
+  if (hasImg) tmpl.push({ label: '粘贴图片到微信', click: () => { __wxPasteImage().catch(() => {}); } });
+  if (text.trim()) tmpl.push({ label: text.length > 24 ? '粘贴文字到微信' : `粘贴文字「${text.replace(/\s+/g, ' ').slice(0, 16)}」到微信`, click: () => { __wxPasteText(text).catch(() => {}); } });
+  tmpl.push({ type: 'separator' });
+  tmpl.push({ label: '从微信同步剪贴板到本机', click: () => { const br = __wechatEnsureBridge(); if (br) br.pollClipIn().catch(() => {}); } });
+  tmpl.push({ label: '打开「微信助手」文件目录', click: () => __wechatMenuOpenDir() });
+  let x = Math.round(Number(sx) || 0);
+  let y = Math.round(Number(sy) || 0);
+  try {
+    const cxn = Number(cx);
+    const cyn = Number(cy);
+    const b = win.getBounds();
+    if (Number.isFinite(cxn) && Number.isFinite(cyn) && (cxn > 0 || cyn > 0)) { x = Math.round(cxn); y = Math.round(cyn); }
+    else { x = x - b.x; y = y - b.y; }
+  } catch (_) {}
+  try {
+    const menu = Menu.buildFromTemplate(tmpl);
+    menu.popup({ window: win, x: Math.max(0, x), y: Math.max(0, y) });
+  } catch (e) {
+    __wxLog('warn', 'menu.popup-throw', { err: String((e && e.message) || e) });
+  }
+}
+
+/** 取桥（先找微信窗，找不到用已有实例）；saveAs 等本地操作不依赖容器也能用 */
+function __wxBridgeOrNull() {
+  try { return __wechatEnsureBridge(); } catch (_) { return null; }
+}
+
+// —— v5.4 drag-out：把「微信助手」里已落盘的文件拖到本机桌面/资源管理器（Windows 标准 drag-copy）——
+// 只允许拖出中转目录内的已存在文件，路径越界/未落盘一律拒绝。
+function __wxDragAllowedDirs() {
+  const dirs = [];
+  try {
+    const cfg = require('./wechat-bridge.js').getConfig();
+    if (cfg && cfg.relayDir) dirs.push(cfg.relayDir);
+  } catch (_) {}
+  try { dirs.push(path.join(app.getPath('downloads'), '微信助手')); } catch (_) {}
+  try {
+    const br = require('./wechat-bridge.js').anyBridge();
+    if (br && br.dir) dirs.push(br.dir);
+  } catch (_) {}
+  return dirs;
+}
+/** 返回可拖拽的绝对路径；越界/不存在/不是文件 → null */
+function __wxResolveDragPath(p) {
+  const raw = String(p == null ? '' : p).trim();
+  if (!raw) return null;
+  let abs = '';
+  try { abs = path.resolve(raw); } catch (_) { return null; }
+  try { if (!fs.statSync(abs).isFile()) return null; } catch (_) { return null; }
+  const norm = (s) => (process.platform === 'win32' ? String(s).toLowerCase() : String(s));
+  const a = norm(abs);
+  for (const d of __wxDragAllowedDirs()) {
+    if (!d) continue;
+    let rd = '';
+    try { rd = norm(path.resolve(d)); } catch (_) { continue; }
+    if (!rd) continue;
+    const prefix = rd.endsWith(path.sep) ? rd : rd + path.sep;
+    if (a.startsWith(prefix)) return abs;   // 必须是目录内的文件，目录本身不算
+  }
+  return null;
+}
+
+try {
+  ipcMain.on('wechat:paste', () => { __wechatPasteAuto().catch(() => {}); });
+  ipcMain.on('wechat:menu', (evt, sx, sy, cx, cy) => {
+    __wechatContextMenu(evt, sx, sy, cx, cy).catch((e) => __wxLog('warn', 'menu.throw', { err: String((e && e.message) || e) }));
+  });
+  ipcMain.on('wechat:dragstart', (evt, p) => {
+    try {
+      const abs = __wxResolveDragPath(p);
+      if (!abs) { __wxLog('warn', 'drag.reject', { path: String(p || '').slice(0, 300) }); return; }
+      let icon = null;
+      try { icon = nativeImage.createFromPath(ICON_PNG); } catch (_) {}
+      const item = { files: [abs] };
+      if (icon && !icon.isEmpty()) item.icon = icon;
+      evt.sender.startDrag(item);
+      __wxLog('info', 'drag.start', { path: abs });
+    } catch (e) {
+      __wxLog('warn', 'drag.throw', { err: String((e && e.message) || e) });
+    }
+  });
+  // v5.4.6：本机中转目录文件列表 + 该文件的本机右键菜单（另存为直接弹本机资源管理器）
+  ipcMain.handle('wechat:local-list', (evt, limit) => {
+    try { return require('./wechat-bridge.js').listLocal(limit); }
+    catch (e) { return { ok: false, reason: String((e && e.message) || e), items: [] }; }
+  });
+  // —— v5.4.9：从远端微信的「文件」气泡直接拖到本机桌面（PC 客户端代做拖拽源）——
+  const __wxDragIconCache = { img: null };
+  function __wxDragIcon() {
+    if (__wxDragIconCache.img) return __wxDragIconCache.img;
+    let img = null;
+    try { img = nativeImage.createFromPath(ICON_PNG); } catch (_) {}
+    if (!img || img.isEmpty()) { try { img = nativeImage.createFromPath(ICON_PATH); } catch (_) {} }
+    if (!img || img.isEmpty()) { try { img = nativeImage.createEmpty(); } catch (_) {} }
+    __wxDragIconCache.img = img;
+    return img;
+  }
+  ipcMain.on('wechat:drag-warm', () => {
+    try { require('./wechat-bridge.js').warmBubbles(); } catch (_) {}
+  });
+  ipcMain.on('wechat:drag-out', (evt, o) => {
+    const rx = Number(o && o.rx) || 0;
+    const ry = Number(o && o.ry) || 0;
+    const cx = Number(o && o.cx) || 0;
+    const cy = Number(o && o.cy) || 0;
+    let sender = null;
+    try { sender = evt.sender; } catch (_) {}
+    const done = (p) => { try { if (sender && !sender.isDestroyed()) sender.send('wechat:drag-out-end', p); } catch (_) {} };
+    const stage = (p) => { try { if (sender && !sender.isDestroyed()) sender.send('wechat:drag-out-stage', p); } catch (_) {} };
+    (async () => {
+      try {
+        const w = __wechatFindWin();
+        if (!w || w.isDestroyed()) { __wxLog('warn', 'drag.no-win', {}); return done({ ok: false, cx, cy, reason: 'no-win' }); }
+        const bm = require('./wechat-bridge.js');
+        const bs = await Promise.resolve(bm.listBubbles()).catch(() => null);
+        if (!bs || !bs.ok) __wxLog('warn', 'drag.bubbles-fail', { err: String((bs && (bs.err || bs.reason)) || '') });
+        const items = (bs && bs.ok && bs.items) || [];
+        const hit = items
+          .filter((it) => rx >= it.x - 4 && rx <= it.x + it.w + 4 && ry >= it.y - 4 && ry <= it.y + it.h + 4)
+          .sort((a, bb) => (a.w * a.h) - (bb.w * bb.h))[0];
+        __wxLog('info', 'drag.probe', { rx, ry, n: items.length, hit: hit ? hit.name : '' });
+        const finish = async (fileName, fileSize) => {
+          stage({ name: fileName, stage: '正在准备文件…' });
+          const fd = await bm.fetchMsgFile(fileName, fileSize);
+          if (!fd || !fd.ok) { __wxLog('warn', 'drag.fetch-fail', { name: fileName, err: String((fd && fd.err) || '') }); return done({ ok: false, cx, cy, name: fileName, reason: 'fetch' }); }
+          __wxLog('info', 'drag.start', { name: fileName, path: fd.path, bytes: fd.bytes });
+          stage({ name: fileName, stage: '松手放到桌面即可' });
+          try { sender.startDrag({ files: [fd.path], icon: __wxDragIcon() }); }
+          catch (e) { __wxLog('warn', 'drag.start-fail', { err: String((e && e.message) || e) }); }
+          __wxLog('info', 'drag.done', { name: fileName, path: fd.path });
+          done({ ok: true, cx, cy, name: fileName });
+        };
+        if (!hit) {
+          // v5.5.2 兜底：无障碍树没列出气泡时，改走微信自己的右键「另存为」取原文件
+          stage({ stage: '正在通过微信「另存为」取文件…' });
+          const sb = await Promise.resolve(bm.saveBubble(Math.round(rx), Math.round(ry))).catch((e) => ({ ok: false, reason: 'err:' + String((e && e.message) || e) }));
+          __wxLog(sb && sb.ok ? 'info' : 'warn', 'drag.fallback', { rx, ry, ok: !!(sb && sb.ok), reason: (sb && sb.reason) || '', name: (sb && sb.name) || '' });
+          if (!sb || !sb.ok) return done({ ok: false, cx, cy, reason: (sb && sb.reason) || 'miss' });
+          return finish(sb.name, sb.size);
+        }
+        let fileName = hit.name;
+        let fileSize = hit.size;
+        if (hit.kind === 'image' || hit.kind === 'video') {
+          // v5.5.0：图片/视频没有文件名可查，让远端微信自己「另存为」到侧车 outbox
+          stage({ name: hit.name, stage: '正在从微信取原文件…' });
+          const mx = Math.round(rx);
+          const my = Math.round(hit.y + hit.h / 2);
+          const sb = await bm.saveBubble(mx, my);
+          __wxLog(sb && sb.ok ? 'info' : 'warn', 'drag.media', { kind: hit.kind, mx, my, ok: !!(sb && sb.ok), reason: (sb && sb.reason) || '', name: (sb && sb.name) || '' });
+          if (!sb || !sb.ok) return done({ ok: false, cx, cy, name: hit.name, reason: (sb && sb.reason) || 'media' });
+          fileName = sb.name;
+          fileSize = sb.size;
+        }
+        return finish(fileName, fileSize);
+      } catch (e) {
+        __wxLog('warn', 'drag.err', { err: String((e && e.message) || e) });
+        done({ ok: false, cx, cy, reason: 'err' });
+      }
+    })();
+  });
+  ipcMain.on('wechat:local-menu', (evt, p) => {
+    try {
+      const abs = __wxResolveDragPath(p);
+      if (!abs) { __wxLog('warn', 'local-menu-reject', { path: String(p || '').slice(0, 300) }); return; }
+      let win = null;
+      try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
+      const bm = require('./wechat-bridge.js');
+      const tmpl = [
+        { label: '打开（本机关联程序）', click: () => { Promise.resolve(bm.openPath(abs)).catch(() => {}); } },
+        { label: '另存为…（存到本机）', click: () => { Promise.resolve(bm.saveAs(abs, win)).catch(() => {}); } },
+        { label: '在资源管理器中显示', click: () => { try { bm.revealPath(abs); } catch (_) {} } },
+        { type: 'separator' },
+        {
+          label: '复制本机路径',
+          click: () => {
+            try { Promise.resolve(clipboard.writeText(abs)).catch(() => {}); } catch (_) {}
+            __wxNotify('飞牛版微信', '已复制本机路径');
+          },
+        },
+      ];
+      try { Menu.buildFromTemplate(tmpl).popup({ window: win || undefined }); } catch (_) {}
+      __wxLog('info', 'local-menu', { path: abs.slice(0, 200) });
+    } catch (e) {
+      __wxLog('warn', 'local-menu-throw', { err: String((e && e.message) || e) });
+    }
+  });
+  ipcMain.on('wechat:sync-in', () => {
+    const br = __wxBridgeOrNull();
+    if (br) br.pollClipIn().catch(() => {});
+  });
+  ipcMain.handle('wechat:save-as', async (evt, p) => {
+    try {
+      const bridgeMod = require('./wechat-bridge.js');
+      let win = null;
+      try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
+      return await bridgeMod.saveAs(String(p || ''), win);
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('wechat:open-file', async (evt, p) => {
+    try { return await require('./wechat-bridge.js').openPath(String(p || '')); }
+    catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('wechat:reveal-file', (evt, p) => {
+    try { return require('./wechat-bridge.js').revealPath(String(p || '')); }
+    catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('wechat:relay-get', () => {
+    try { return { ok: true, config: require('./wechat-bridge.js').getConfig() }; }
+    catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('wechat:relay-set', (evt, d) => {
+    try {
+      const r = require('./wechat-bridge.js').setRelayDir(String(d || ''));
+      const br = __wxBridgeOrNull();
+      if (r.ok && br) br.dir = r.relayDir; // 已在跑的桥立即换目录
+      return r;
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.handle('wechat:transfers', async () => {
+    try { return await require('./wechat-bridge.js').listTransfers(); }
+    catch (e) { return { ok: false, reasons: String((e && e.message) || e), items: [] }; }
+  });
+} catch (_) {}
 
 function createMainWindow(partition, loadTarget) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -14402,7 +16653,9 @@ function buildAppCenterUrl(origin, svc) {
     const host = urls.host || o.hostname;
     const port = urls.port || o.port;
     const path = urls.path || '/';
-    return protocol + '://' + host + ':' + port + path;
+    // v5.4.18：端口为空（http/https 默认端口）时不能拼冒号，否则生成 https://host:/path 这种坏地址，
+    // 会被写进 apps-manifest.json，之后 probe 拿到 200（登录页）而误判可达。
+    return protocol + '://' + host + (port ? ':' + port : '') + path;
   } catch (_) { return ''; }
 }
 
@@ -15968,6 +18221,8 @@ ipcMain.handle('settings:get', async () => {
     activeSkin: String(s.activeSkin || ''),
     // v3.0.23（用户反馈：悬浮球挡操作 / 启动后位置乱跑）——隐藏开关 + 归一化位置
     hideAccountBall: s.hideAccountBall === true,
+    // v5.3.45（用户需求）：关闭应用窗时隐藏到托盘而不是退出（全局开关，默认开）
+    hideAppOnClose: s.hideAppOnClose === undefined ? true : !!s.hideAppOnClose,
     // v3.0.76：透明界面改为透明度百分比（0~100），uiTransparent 保留向后兼容
     uiTransparent: __uiAlphaPct(s) > 0,
     uiTransparentAlpha: __uiAlphaPct(s),
@@ -16410,6 +18665,10 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     const winCorner = (opts && __cornerOk(opts.winCorner))
       ? opts.winCorner
       : __cornerFrom(__fileCfg && __fileCfg.winCorner);
+    // v5.3.45：关闭应用窗 → 隐藏到托盘（全局开关）
+    const hideAppOnClose = (opts && typeof opts.hideAppOnClose === 'boolean')
+      ? opts.hideAppOnClose
+      : ((__fileCfg && __fileCfg.hideAppOnClose === undefined) ? true : !!__fileCfg.hideAppOnClose);
     fnosLog('info', 'ball', 'set-ui-options.hideAccountBall', {
       fromOpts: !!(opts && typeof opts.hideAccountBall === 'boolean'),
       value: hideBall,
@@ -16432,6 +18691,7 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
       themeColor: accent,
       activeSkin: activeSkin,
       hideAccountBall: hideBall,
+      hideAppOnClose,
       ballAppearanceMode: ballCfg.ballAppearanceMode,
       ballMaterial: ballCfg.ballMaterial,
       ballSolidColor: ballCfg.ballSolidColor,
@@ -16459,6 +18719,7 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     cachedSettings.themeColor = accent;
     cachedSettings.activeSkin = activeSkin;
     cachedSettings.hideAccountBall = hideBall;
+    cachedSettings.hideAppOnClose = hideAppOnClose;
     cachedSettings.ballAppearanceMode = ballCfg.ballAppearanceMode;
     cachedSettings.ballMaterial = ballCfg.ballMaterial;
     cachedSettings.ballSolidColor = ballCfg.ballSolidColor;
@@ -16545,13 +18806,19 @@ ipcMain.handle('settings:list-skins', async () => {
         const manifestPath = path.join(dir, 'manifest.json');
         if (!fs.existsSync(manifestPath)) continue;
         try {
-          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+          // v5.3.17（交接文档 P3-1）：manifest.json 带 UTF-8 BOM 时 JSON.parse 直接抛错，
+          // 又被下面的 catch 吞掉 → 该皮肤在列表里彻底消失（用户表现「装完看不见」）。先剥 BOM。
+          const rawTxt = String(fs.readFileSync(manifestPath, 'utf-8')).replace(/^\uFEFF/, '');
+          const manifest = JSON.parse(rawTxt);
           let preview = '';
-          const pvPath = path.join(dir, 'preview.png');
-          if (fs.existsSync(pvPath)) {
+          // v5.3.17（交接文档 P3-3）：缩略图不再只认 preview.png，兼容 webp / jpg（包体更小）。
+          const pvCand = [['preview.png', 'image/png'], ['preview.webp', 'image/webp'], ['preview.jpg', 'image/jpeg'], ['preview.jpeg', 'image/jpeg']];
+          for (const [pvName, pvMime] of pvCand) {
+            const pvPath = path.join(dir, pvName);
+            if (!fs.existsSync(pvPath)) continue;
             try {
               const buf = fs.readFileSync(pvPath);
-              if (buf && buf.length > 0 && buf.length < 2 * 1024 * 1024) preview = 'data:image/png;base64,' + buf.toString('base64');
+              if (buf && buf.length > 0 && buf.length < 2 * 1024 * 1024) { preview = 'data:' + pvMime + ';base64,' + buf.toString('base64'); break; }
             } catch (_) {}
           }
           list.push({ name, manifest, preview });
@@ -16569,9 +18836,10 @@ ipcMain.handle('settings:install-skin', async () => {
   try {
     const owner = (settingsWindow && !settingsWindow.isDestroyed()) ? settingsWindow : mainWindow;
     const r = await dialog.showOpenDialog(owner, {
-      title: '选择皮肤包（.fskin.zip）',
+      title: '选择皮肤包（.fskin.zip / .fskin）',
       properties: ['openFile'],
-      filters: [{ name: 'FNOS 皮肤包', extensions: ['zip'] }]
+      // v5.3.17（交接文档 P3-2）：只写 zip 时，用户拿到的 xxx.fskin 在选择框里直接隐形。
+      filters: [{ name: 'FNOS 皮肤包', extensions: ['zip', 'fskin'] }]
     });
     if (!r || r.canceled || !r.filePaths || !r.filePaths.length) return { ok: false, canceled: true };
     const zipPath = r.filePaths[0];
@@ -16594,9 +18862,9 @@ ipcMain.handle('settings:install-skin', async () => {
         }
       }
       if (!fs.existsSync(manifestPath)) return { ok: false, error: '皮肤包内缺少 manifest.json' };
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      const manifest = JSON.parse(String(fs.readFileSync(manifestPath, 'utf-8')).replace(/^\uFEFF/, ''));
       if (!manifest || typeof manifest !== 'object') return { ok: false, error: 'manifest.json 格式错误' };
-      const rawName = String(manifest.name || '').trim() || path.basename(zipPath).replace(/\.fskin\.zip$/i, '').replace(/\.zip$/i, '');
+      const rawName = String(manifest.name || '').trim() || path.basename(zipPath).replace(/\.fskin\.zip$/i, '').replace(/\.zip$/i, '').replace(/\.fskin$/i, '');
       const skinName = __safeSkinName(rawName);
       if (!skinName) return { ok: false, error: '皮肤名称无效' };
       const destDir = path.join(SKINS_DIR, skinName);
@@ -18222,7 +20490,9 @@ ipcMain.handle('create-desktop-shortcut', async (_e, payload) => {
           } catch (_) {}
         }
       }
-      // v2.9.0 r29（问题①）：launchUrl 终值 truth 改写——新建快捷方式直接写真入口 URL，
+      // v5.3.49：展开 ${wizard_port} 一类占位符（否则落盘的快捷方式地址是非法 URL）
+    try { launchUrl = __expandAppUrlPlaceholders(launchUrl, appId || __launchName || ''); } catch (_) {}
+    // v2.9.0 r29（问题①）：launchUrl 终值 truth 改写——新建快捷方式直接写真入口 URL，
       // 双击不再经 appview?anchor 中转页（toast 根源）。r28 此块引用块外 __entry（let 声明在
       // if(__fpkL) 块内）抛 ReferenceError 被 catch 吞=改写从未生效（快捷方式仍写 appview
       // 实锤）；本版只用作用域安全的 appId/appName 推名，log 移到赋值后（log 抛不再跳过改写）。
@@ -18719,6 +20989,21 @@ function __startLaunchServer() {
                 if (__rv30) {
                   try { require('./logger.js').log('warn', 'launch', 'launch.embed-relay', { params: { appId: String(appId || '').slice(0, 60), from: String(u).slice(0, 140), to: __rv30.slice(0, 140) } }, __RUN_MODE); } catch (_) {}
                   u = __rv30;
+                }
+              }
+            } catch (_) {}
+            // v5.3.50：FPK 反代在飞牛网关前缀下不幂等（资源被二次前缀 → 黑屏），
+            // 入口若落在网关 /app/<name>/，改成应用清单里记的服务端口直连，与「程序内打开」一致。
+            try {
+              const __nm50b = String(appId || '').trim().replace(/^\/+|\/+$/g, '');
+              const __svc50b = __appServiceBase(__nm50b, (() => { try { return String(__liveOriginBase() || ''); } catch (_) { return ''; } })());
+              if (__nm50b && __svc50b && u) {
+                const __mx50 = /^https?:\/\/[^\/]*(\/[^?#]*)/i.exec(String(u));
+                const __px50 = (__mx50 && __mx50[1]) || '';
+                if (__px50 === '/app/' + __nm50b + '/' || __px50 === '/app/' + __nm50b) {
+                  const __to50b = __svc50b + '/';
+                  try { require('./logger.js').log('info', 'launch', 'launch.svc-port', { params: { appId: __nm50b.slice(0, 60), from: String(u).slice(0, 140), to: __to50b.slice(0, 140) } }, __RUN_MODE); } catch (_) {}
+                  u = __to50b;
                 }
               }
             } catch (_) {}
@@ -19313,19 +21598,93 @@ function __openAppByWindowType(appId, appName, appUrl, windowType, realUrl, opts
       try { require('./logger.js').log('info', 'appwin', 'appwin.appview-base', { params: { app: nm, base: __fdBase307 ? 'fndesk' : 'origin', target: String(target).slice(0, 150) } }, __RUN_MODE); } catch (_) {}
     }
     if (!/^https?:/i.test(target) || !nm) return false;
+    // v5.4.6：YouTube 直连（CLIENT-HANDOFF 第 3/4 节）——必须在这个统一开窗入口改写。
+    // 快捷方式链路是 launch → __openAppByWindowType → createAppWindow，全程不经过
+    // __appLoadTarget（实测 14:36 那次开窗没有任何 popout.load/yt.direct 日志），
+    // 所以只在 __appLoadTarget 里改是不够的。
+    let __isYt54 = false;
+    try {
+      __isYt54 = /^youtube$/i.test(String(id || ''))
+        || /\/app\/youtube(\/|\?|$)/i.test(String(target || ''))
+        || /:34530(\/|$)/.test(String(target || ''));
+      if (__isYt54) {
+        const __to54 = 'https://www.youtube.com/?hl=zh-CN&gl=CN';
+        try { require('./logger.js').log('info', 'appwin', 'yt.direct', { params: { appId: String(id || ''), from: String(target).slice(0, 140), to: __to54, via: 'openApp' } }, __RUN_MODE); } catch (_) {}
+        target = __to54;
+      }
+    } catch (_) {}
+    // v5.4.31：微信容器直连改写（与 yt.direct 并列）——
+    // 快捷方式/程序内点磁贴都走 __openAppByWindowType → createAppWindow，不经过 __appLoadTarget
+    // 的 wechat.direct（实测 popout.load 打出的 URL 仍是 appview?anchor=wechat）。
+    // 在这里统一改写：appview?anchor=wechat / :608x / ${wizard_port} → http://<活跃host>:6080/。
+    try {
+      const __mW54 = /\/appview\?anchor=([^&#]+)/i.exec(String(target || ''));
+      let __idW54 = '';
+      if (__mW54) { try { __idW54 = decodeURIComponent(__mW54[1]); } catch (_) { __idW54 = __mW54[1]; } }
+      if (!__idW54) { try { __idW54 = String(id || ''); } catch (_) {} }
+      let __hintW54 = /wechat|微信/i.test(String(__idW54));
+      if (!__hintW54) __hintW54 = /:608\d(\/|$)|\$\{wizard_port\}/i.test(String(target || ''));
+      if (__hintW54) {
+        const __liveW54 = String(__liveOriginBase() || (loadSettings() && loadSettings().origin) || '').replace(/\/+$/, '');
+        if (/^https?:/i.test(__liveW54)) {
+          // v5.4.34：优先直连 host（局域网/Tailscale），FNID 域名不通容器端口
+          let __hostW54 = __nasDirectHost() || new URL(__liveW54).hostname;
+          try { const __uhW54 = new URL(String(target || '')).hostname; if (__uhW54 && !/(^|\.)fnos\.net$/i.test(__uhW54)) __hostW54 = __uhW54; } catch (_) {}
+          try {
+            const __acctsW54 = (loadSettings() || {}).accounts || [];
+            for (const __aW54 of __acctsW54) {
+              if (__aW54 && (__aW54.isActive === true || __aW54.active === true) && __aW54.origin) {
+                const __ahW54 = new URL(__aW54.origin).hostname;
+                if (__ahW54 && __ahW54 !== __hostW54 && !/(^|\.)fnos\.net$/i.test(__ahW54)) { __hostW54 = __ahW54; break; }
+              }
+            }
+          } catch (_) {}
+          const __portW54 = Number((loadSettings() && loadSettings().wechatPort) || 6080) || 6080;
+          const __toW54 = 'http://' + __hostW54 + ':' + __portW54 + '/';
+          if (String(target || '') !== __toW54) {
+            try { require('./logger.js').log('info', 'appwin', 'wechat.direct', { params: { from: String(target || '').slice(0, 140), to: __toW54, via: 'openApp' } }, __RUN_MODE); } catch (_) {}
+            target = __toW54;
+          }
+        }
+      }
+    } catch (_) {}
     // v2.5.1 r17：同应用窗复用——已开同应用窗则聚焦前置不重复开窗（防同应用双窗叠加）
     try {
       for (const w of BrowserWindow.getAllWindows()) {
         if (w && !w.isDestroyed() && w !== mainWindow && String(w.__fnAppId || '') === nm) {
           try { if (w.isMinimized()) w.restore(); if (!w.isVisible()) w.show(); w.focus(); w.moveTop(); } catch (_) {}
           try { require('./logger.js').log('info', 'wintype', 'open.reuse-popout', { params: { app: nm, winId: w.id } }, __RUN_MODE); } catch (_) {}
-          try { __healReuseWin24(w, 'open.reuse-popout'); } catch (_) {}
+          try { __healReuseWin24(w, 'open.reuse-popout', target); } catch (_) {}
+          // v5.4.44（用户工单③④）：内嵌窗关闭只是隐藏（hide-to-tray），重开走本复用分支，
+          // 不经过 createAppWindowInner 的 ready-to-show/maximize —— 所以「最大化关闭后再打开」
+          // 会回到上次普通尺寸、还原后也不居中。这里在显示后按落盘状态补一次。
+          try { __applyGeoOnReuse44(w); } catch (_) {}
+          // v5.4.7：复用已有窗时不会走 createAppWindow → 上面的 __ytBootCookies 不执行，
+          // 表现为「第一次开窗登录着，关掉再开就退回未登录」。复用分支也补一次。
+          try {
+            if (/^youtube$/i.test(String(nm || '')) || /youtube\.com/i.test(String(w.webContents.getURL() || ''))) {
+              try { w.webContents.setUserAgent(__GCHROME_UA); } catch (_) {}
+              __ytBootCookies(w).catch(() => {});
+            }
+          } catch (_) {}
           if (!__keepMain) { try { hideMainToBackground(); } catch (_) {} }
           return true;
         }
       }
     } catch (_) {}
     createAppWindow(target, { appId: nm, source: __keepMain ? 'in-app' : 'shortcut' });
+    if (__isYt54) {
+      try {
+        let __ytW54 = null;
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (w && !w.isDestroyed() && w !== mainWindow && String(w.__fnAppId || '') === nm) { __ytW54 = w; break; }
+        }
+        if (__ytW54) {
+          try { __ytW54.webContents.setUserAgent(__GCHROME_UA); } catch (_) {}
+          __ytBootCookies(__ytW54).catch(() => {});
+        }
+      } catch (_) {}
+    }
     try { require('./logger.js').log('info', 'wintype', 'open.unified-popout', { params: { app: nm, type: String(windowType || ''), url: target.slice(0, 140) } }, __RUN_MODE); } catch (_) {}
     // 快捷方式链 keepMain=false 才藏托盘；主页面链（keepMain）主页面保留显示
     if (!__keepMain) { try { hideMainToBackground(); } catch (_) {} }
@@ -19554,6 +21913,122 @@ function __fpkLookupSync(name) {
 // 但双击启动走 __resolveLaunchUrl → FPK 缓存给的是 `http://nas/`，而这里只做 app-center 一级
 // 兜底 → 原样返回根地址；探针打根地址又是 200 → 保险丝不触发 → 应用窗里装的是 NAS 桌面。
 // 两条链（创建 / 启动）判定标准不一致、兜底级数不一致，是本问题的全部来源。
+// v5.3.49（用户反馈：YouTube 快捷方式打开的不是飞牛版页面）：
+// 飞牛部分 FPK 的 ui/config 里 URL 形如 http://<host>:${wizard_port}/，应用清单没展开占位符，
+// 快捷方式就把这种非法地址落盘，双击后窗口加载失败/跑到别处。这里统一展开：
+//   - 带占位符且路径为根 → 走网关前缀 /app/<appName>/（飞牛对外入口，永远有效）
+//   - 带占位符且路径非根 → 把路径拼到当前 NAS 地址上
+// v5.4.34（用户实测：FNID 登录后微信报 404）——
+// FN ID 域名（*.fnos.net）只经 FN Connect 隧道暴露网关 5666/80/443，
+// 绝不通 6080 这类应用容器端口。此前 v5.4.30/33 拿 settings.origin（=https://<fnid>.fnos.net）
+// 拼 http://<fnid>.fnos.net:6080/，必然 404（日志 appwin.create.entry 实测）。
+// 这里统一挑一个「能直达 NAS 服务端口」的 host：优先历史连接里的局域网/Tailscale 地址。
+function __nasDirectHost() {
+  try {
+    const s = (typeof loadSettings === 'function' && loadSettings()) || {};
+    const hosts = [];
+    const pushHost = (v) => {
+      try {
+        const raw = String(v || '');
+        if (!raw) return;
+        const h = new URL(/^https?:\/\//i.test(raw) ? raw : ('http://' + raw)).hostname;
+        if (h) hosts.push(h);
+      } catch (_) {}
+    };
+    const isFnIdHost = (h) => /^(.*\.)?fnos\.net$/i.test(String(h || ''));
+    // ① 历史连接（按最近连接时间倒序）——局域网 IP / Tailscale IP 都在这里
+    let hist = [];
+    try { hist = Array.isArray(s.history) ? s.history.slice() : []; } catch (_) { hist = []; }
+    hist.sort((a, b) => Number((b && b.lastConnectedAt) || 0) - Number((a && a.lastConnectedAt) || 0));
+    const histHosts = [];
+    for (const e of hist) {
+      if (!e) continue;
+      const before = hosts.length;
+      pushHost(e.origin || e.href || e.serverInput || '');
+      if (hosts.length > before) histHosts.push(hosts[hosts.length - 1]);
+    }
+    // ② 账号列表
+    try {
+      for (const a of ((s.accounts || []))) { if (a) pushHost(a.origin || a.href || ''); }
+    } catch (_) {}
+    // ③ 当前 origin
+    pushHost(s.origin || '');
+    try { pushHost(__liveOriginBase()); } catch (_) {}
+    // 优先返回第一个非 FNID 域名；全是 FNID 才退回 FNID（至少不崩）
+    for (const h of hosts) { if (h && !isFnIdHost(h)) return h; }
+    return hosts[0] || '';
+  } catch (_) { return ''; }
+}
+
+function __appServiceBase(appName, base) {
+  // v5.3.50：取应用清单（apps-manifest.json）里记的真实服务端口基址。
+  // 微信/微信平板例外：其服务端口是 noVNC（6080/6083），客户端另有 6082 映射。
+  try {
+    const nm = String(appName || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!nm || /^wechat/i.test(nm)) return '';
+    const mf = path.join(app.getPath('userData'), 'apps-manifest.json');
+    const j = JSON.parse(fs.readFileSync(mf, 'utf8')) || {};
+    const list = Array.isArray(j) ? j : (j.apps || []);
+    const e = list.find((a) => a && (a.appId === nm || a.name === nm));
+    const u = e && String(e.url || '');
+    if (!u || !/^https?:\/\//i.test(u) || /\$\{/.test(u)) return '';
+    const up = new URL(u);
+    const gwPort = (() => { try { return new URL(base || '').port || ''; } catch (_) { return ''; } })();
+    if (!up.port || up.port === gwPort) return '';
+    // v5.4.18：飞牛网关本身就是 80/443/5666(http)/5667(https)，同一台 NAS 上这四类端口一律是「网关端口」，
+    // 不能当应用服务端口。否则当前 live origin 是 https:5667、清单里是 http:5666 时（同一网关），
+    // 会被误判成服务端口，把入口 /app/<name>/ 整段改写成根地址 → 打开的是飞牛主页面。
+    const __GW_PORTS = { '': 1, '80': 1, '443': 1, '5666': 1, '5667': 1 };
+    const upHost = String(up.hostname || '').toLowerCase();
+    let gwHost = '';
+    try { gwHost = String(new URL(base || '').hostname || '').toLowerCase(); } catch (_) {}
+    if (__GW_PORTS[String(gwPort)] && (__GW_PORTS[String(up.port)] || upHost === gwHost)) return '';
+    return up.origin;
+  } catch (_) { return ''; }
+}
+
+function __expandAppUrlPlaceholders(u, appName) {
+  try {
+    const s0 = String(u || '');
+    const nm = String(appName || '').trim().replace(/^\/+|\/+$/g, '');
+    let base = '';
+    try { base = String(__liveOriginBase() || '').replace(/\/+$/, ''); } catch (_) {}
+    if (!base) { try { base = String(loadSettings().origin || '').replace(/\/+$/, ''); } catch (_) {} }
+    if (!/^https?:\/\//i.test(base)) {
+      if (!/\$\{/.test(s0)) return s0;
+      return s0;
+    }
+    // 非模板串：已经是「网关下的应用路径」时，优先换成服务端口直连（否则 FPK 反代二次前缀 → 黑屏）
+    if (!/\$\{/.test(s0)) {
+      const m0 = /^https?:\/\/[^\/]*(\/[^?#]*)/i.exec(s0);
+      const p0 = (m0 && m0[1]) || '/';
+      const __appPathOk = !!nm && (p0 === '/app/' + nm + '/' || p0 === '/app/' + nm);
+      if (__appPathOk) {
+        const svc = __appServiceBase(nm, base);
+        if (svc) {
+          const out0 = svc + (p0.replace(/^\/app\/[^\/]+/, '') || '/');
+          try { fnosLog('info', 'shortcut.url', 'gateway.to-service', { app: nm.slice(0, 60), from: s0.slice(0, 120), to: out0.slice(0, 140) }); } catch (_) {}
+          return out0.endsWith('/') ? out0 : out0 + '/';
+        }
+      }
+      return s0;
+    }
+    const m = /^https?:\/\/[^\/]*(\/.*)?$/i.exec(s0);
+    let path0 = (m && m[1]) ? m[1] : '/';
+    if (!path0 || path0 === '/') path0 = nm ? ('/app/' + nm + '/') : '/';
+    const svc = nm ? __appServiceBase(nm, base) : '';
+    if (svc) {
+      const tail = path0.replace(/^\/app\/[^\/]+/, '') || '/';
+      const outS = svc + (tail.startsWith('/') ? tail : '/' + tail);
+      try { fnosLog('info', 'shortcut.url', 'placeholder.service-port', { app: nm.slice(0, 60), from: s0.slice(0, 120), to: outS.slice(0, 140) }); } catch (_) {}
+      return outS;
+    }
+    const out = base + (path0.startsWith('/') ? path0 : '/' + path0);
+    try { fnosLog('info', 'shortcut.url', 'placeholder.expanded', { app: String(appName || '').slice(0, 60), from: s0.slice(0, 120), to: out.slice(0, 140) }); } catch (_) {}
+    return out;
+  } catch (_) { return String(u || ''); }
+}
+
 function __isRootishUrl(u) {
   try {
     const pu = new URL(String(u || ''));
@@ -20074,7 +22549,22 @@ function __launchUrlNormalize(u, tag) {
   try { pu = new URL(s); } catch (_) { return s; }
   // 规则1：目标内网 + 当前登录公网 → 换 host（保留端口/路径）。fndesk docker 图标最常踩。
   // v3.0.57：本机与目标私网同网段时不换 host（否则内网里应用地址全被换成登录域名）
-  if (lu && pu.hostname !== lu.hostname && __launchIsPrivateHost(pu.hostname) && !__launchIsPrivateHost(lu.hostname) && !__sameLanAs57(pu.hostname)) {
+  // v5.4.23（用户说明：单位机是通过 Tailscale 地址登录的）——
+  // 100.106.124.125 是 Tailscale 地址（CGNAT 100.64/10），__launchIsPrivateHost 判它「私网」、
+  // __sameLanAs57 又判「不同网段」，于是被规则1 改写成 settings.origin 里的远程域名 atp2025.fnos.net；
+  // 单位机根本连不到那个域名（probe 超时 → 回落 appview 壳 → 看起来像飞牛主页面）。
+  // 口径：目标 host 就是**活跃账号**的 host 时，绝不做 host 替换。
+  let __actHostN23 = '';
+  try {
+    const __accs23 = (loadSettings() || {}).accounts || [];
+    const __act23 = __accs23.find(function (x) { return x && (x.isActive === true || x.active === true); });
+    if (__act23 && __act23.origin) {
+      let __o23 = String(__act23.origin).trim();
+      if (!/^https?:/i.test(__o23)) __o23 = 'http://' + __o23;
+      __actHostN23 = String(new URL(__o23).hostname || '').toLowerCase();
+    }
+  } catch (_) {}
+  if (lu && pu.hostname !== lu.hostname && __launchIsPrivateHost(pu.hostname) && !__launchIsPrivateHost(lu.hostname) && !__sameLanAs57(pu.hostname) && String(pu.hostname || '').toLowerCase() !== __actHostN23) {
     try {
       s = lu.protocol + '//' + lu.hostname + (pu.port ? ':' + pu.port : '') + (pu.pathname || '/') + (pu.search || '') + (pu.hash || '');
       rules.push('private-host:' + pu.hostname + '->' + lu.hostname);
@@ -20174,6 +22664,18 @@ function __launchAccountFix(u, tag) {
     if (!ph || !lh || ph === lh) return s;
     const others = __launchKnownAccountHosts();
     if (others.indexOf(ph) < 0) return s;
+    // v5.4.24：目标 host 就是**活跃账号**的 host 时不做归位。
+    // 单位机现场：settings.origin / 主窗停在 atp2025.fnos.net（远程域名），活跃账号是
+    // http://100.106.124.125:5666（Tailscale）；归位会把应用从 Tailscale 搬回连不通的域名。
+    try {
+      const __accs24 = (loadSettings() || {}).accounts || [];
+      const __act24 = __accs24.find(function (x) { return x && (x.isActive === true || x.active === true); });
+      if (__act24 && __act24.origin) {
+        let __o24 = String(__act24.origin).trim();
+        if (!/^https?:/i.test(__o24)) __o24 = 'http://' + __o24;
+        if (String(new URL(__o24).hostname || '').toLowerCase() === ph) return s;
+      }
+    } catch (_) {}
     // v4.0.47（用户工单：biliLive-tools 直播录制里点「观看直播」，弹出的播放窗直接报错）——
     // 实测日志 winId=23/24：121.40.186.165:10305 → 被改成 100.103.38.13:10305 →
     // ERR_CONNECTION_REFUSED → 落到 error.html。根因：账号主机归位只该换「同一 NAS Web 服务」
@@ -20314,6 +22816,37 @@ function __manifestSameHostUrl(name) {
     const lh = String(new URL(live).hostname || '').toLowerCase();
     const q = String(name || '').trim().toLowerCase();
     if (!lh || !q) return '';
+    // v5.4.18：候选 host 不只 live origin，还要包含「已登记账号」的 host。
+    // 现象：单位机 settings.origin 停在 https://atp2025.fnos.net（远程域名、未登录），
+    // 而真正活跃账号是 http://100.106.124.125:5666；若只认 live host，
+    // 会把清单里那条坏地址（https://atp2025.fnos.net:/app/...，probe 回 200 登录页）选中。
+    const __livePort = (() => { try { return String(new URL(live).port || ''); } catch (_) { return ''; } })();
+    const __hosts = new Set([lh]);
+    try {
+      const __accs = (loadSettings() || {}).accounts || [];
+      for (const __a of __accs) {
+        let __o = String((__a && __a.origin) || '').trim();
+        if (!__o) continue;
+        if (!/^https?:/i.test(__o)) __o = 'http://' + __o;
+        try { __hosts.add(String(new URL(__o).hostname || '').toLowerCase()); } catch (_) {}
+      }
+    } catch (_) {}
+    // v5.4.21（单位机是通过 Tailscale 地址登录的）——
+    // settings.origin 可能停在旧的远程域名（atp2025.fnos.net，FNID 通道），真正在用的是
+    // accounts 里 active=true 那条（http://100.106.124.125:5666 = Tailscale）。清单两种记录都有时，
+    // 必须优先「活跃账号 host」，否则会把应用带到未登录的远程域名（跳 fnOS 主页面/登录页）。
+    let __actHost = '', __actPort = '';
+    try {
+      const __accs2 = (loadSettings() || {}).accounts || [];
+      const __act2 = __accs2.find(function (x) { return x && (x.isActive === true || x.active === true); });
+      if (__act2 && __act2.origin) {
+        let __o2 = String(__act2.origin).trim();
+        if (!/^https?:/i.test(__o2)) __o2 = 'http://' + __o2;
+        const __nu2 = new URL(__o2);
+        __actHost = String(__nu2.hostname || '').toLowerCase();
+        __actPort = String(__nu2.port || '');
+      }
+    } catch (_) {}
     const mf = readManifest();
     const list = (mf && Array.isArray(mf.apps)) ? mf.apps : [];
     let best = '';
@@ -20323,13 +22856,30 @@ function __manifestSameHostUrl(name) {
       const idn = String(a.appId || a.name || '').trim().toLowerCase();
       const an = String(a.appName || '').trim().toLowerCase();
       if (idn !== q && an !== q) continue;
-      const u = String(a.url || '');
+      // v5.4.18：appId 本身是一条 URL 的记录是老版本误写的垃圾（如 http://…/appview?anchor=youtube），
+      // 它会把应用带到 appview 壳 → 404，直接跳过。
+      if (/^https?:\/\//i.test(String(a.appId || ''))) continue;
+      let u = String(a.url || '');
       if (!/^https?:\/\//i.test(u)) continue;
+      // v5.4.18：修掉「空端口」坏 URL（https://host:/path → https://host/path）。这是老版本拼接 bug 写进清单的，
+      // 不能直接丢弃：YouTube 的 /app/youtube/ 就只存在于这条记录里，丢了会退回 appview 壳（404）。
+      u = u.replace(/^(https?:\/\/[^\/?#]+):(?=[\/?#]|$)/i, '$1');
       let hu = null;
       try { hu = new URL(u); } catch (_) { continue; }
-      if (String(hu.hostname || '').toLowerCase() !== lh) continue;
+      const __uh = String(hu.hostname || '').toLowerCase();
+      if (!__hosts.has(__uh)) continue;
       const at = Number(a.windowTypeAt || a.at || 0) || 0;
-      if (!best || at >= bestAt) { best = u; bestAt = at; }
+      // v5.4.18：排序 = live host 与端口完全一致 > 已登记账号 host > 其它；同档取最新记录。
+      const __portHit = (String(hu.port || '') === __livePort) ? 1 : 0;
+      const __hostHit = (__uh === lh) ? 1 : 0;
+      // v5.4.18：应用自己的网关路径 /app/<名字>/ 比 appview?anchor=… 壳可靠（壳在部分 NAS 上 404）。
+      let __pathHit = 0;
+      try { const __p = String(hu.pathname || ''); if (__p === '/app/' + q + '/' || __p === '/app/' + q) __pathHit = 1; } catch (_) {}
+      // v5.4.21：活跃账号 host/端口加权最高（1e17/1e12）。
+      const __actHit = (__actHost && __uh === __actHost) ? 1 : 0;
+      const __actPortHit = (__actHit && __actPort && String(hu.port || '') === __actPort) ? 1 : 0;
+      const score = __actHit * 1e17 + __actPortHit * 1e12 + __pathHit * 1e15 + __hostHit * 1e14 + __portHit * 1e13 + at;
+      if (!best || score >= bestAt) { best = u; bestAt = score; }
     }
     return best;
   } catch (_) { return ''; }
@@ -20427,7 +22977,15 @@ function __resolveLaunchUrl(raw, nasAddr) {
     const __p22r = path.join(app.getPath('userData'), 'shortcut-urls.json');
     const __m22r = JSON.parse(fs.readFileSync(__p22r, 'utf8')) || {};
     const __e22r = __m22r[appName];
-    if (__e22r && __e22r.url && /^https?:\/\//i.test(String(__e22r.url)) && !__isNasDesktopUrl(__e22r.url)) {
+    if (__e22r && __e22r.url && /\$\{/.test(String(__e22r.url))) {
+      const __fixed = __expandAppUrlPlaceholders(__e22r.url, appName);
+      if (__fixed && !/\$\{/.test(__fixed)) {
+        __e22r.url = __fixed;
+        try { fs.writeFileSync(__p22r, JSON.stringify(__m22r, null, 2), 'utf8'); } catch (_) {}
+        fnosLog('info', 'launch', 'launch.url.placeholder-fixed', { appId: String(appName).slice(0, 80), to: String(__fixed).slice(0, 150) });
+      }
+    }
+    if (__e22r && __e22r.url && /^https?:\/\//i.test(String(__e22r.url)) && !/\$\{/.test(String(__e22r.url)) && !__isNasDesktopUrl(__e22r.url)) {
       let __ok22r = false;
       try {
         const __lv22r = __liveOriginBase();
@@ -21159,7 +23717,7 @@ async function discoverXteOnHost(hostname, preferHttps) {
     for (const port of XTE_PORT_CANDIDATES) {
       const origin = `${scheme}://${hostname}:${port}`;
       // eslint-disable-next-line no-await-in-loop
-      const ok = await probeXteBase(origin, 2000);
+      const ok = await probeXteBase(origin, 4000);
       if (ok) return origin;
     }
   }
@@ -21168,6 +23726,31 @@ async function discoverXteOnHost(hostname, preferHttps) {
 
 // 规范化直播基地址：自动补全 http:// 前缀，去除尾部斜杠与多余空白。
 // 允许用户填 "192.168.1.10:34500" 这种省略协议头的形式。
+// v5.3.31：XTE 5.2.6 起播放地址需要鉴权（?k=<playToken>）。
+// 令牌来源两处：设置页「访问令牌」输入框，或用户把后台复制的完整地址（…?k=xxx）粘进基地址时自动抠出来。
+function __iptvParseToken(raw) {
+  const v = String(raw || '');
+  const m = /[?&]k=([0-9a-zA-Z_-]{6,128})/.exec(v);
+  return m ? m[1] : '';
+}
+function getIptvPlayToken() {
+  try {
+    const t = loadSettings().iptv || {};
+    return String(t.iptvPlayToken || '').trim() || __iptvParseToken(t.iptvBaseUrl || '');
+  } catch (_) { return ''; }
+}
+// 给任意 XTE 地址补 ?k=<token>；已带 k 的原样返回。token 为空时原样返回。
+function withPlayKey(u) {
+  const token = getIptvPlayToken();
+  if (!token) return u;
+  try {
+    const x = new URL(u);
+    if (x.searchParams.get('k')) return x.toString();
+    x.searchParams.set('k', token);
+    return x.toString();
+  } catch (_) { return u; }
+}
+
 function normalizeIptvBase(raw) {
   if (!raw || typeof raw !== 'string') return '';
   let v = raw.trim();
@@ -21217,9 +23800,9 @@ async function resolveIptvBaseAsync() {
     if (discovered) { g_cachedXteBase = discovered; g_cachedXteBaseAt = Date.now(); return discovered; }
   } catch (_) {}
   // 5) 全失败：兜底返回 nasOrigin，让上层报 404 并给出明确排查提示
-  g_cachedXteBase = nasOrigin.replace(/\/+$/, '');
-  g_cachedXteBaseAt = Date.now();
-  return g_cachedXteBase;
+  // v5.3.41：兜底值**不进缓存**。以前这里把 nasOrigin 写进 g_cachedXteBase，
+  // 只要启动那一刻探测抖一下，整个进程后续十几分钟都拿 5666 当直播基地址 → 一直 404。
+  return nasOrigin.replace(/\/+$/, '');
 }
 
 // 同步版本：供 IPC / 同步上下文使用。v1.16.2：若用户配置了基地址，同步直出；
@@ -21249,7 +23832,7 @@ async function fetchIptvPlaylist(line) {
   const base = await resolveIptvBaseAsync();
   if (!base) throw new Error('未配置 NAS 地址，请先连接服务器或在设置中填写直播基地址');
   const which = ['inner', 'ipv6', 'frp', 'all'].includes(line) ? line : 'inner';
-  const url = `${base}/m3u/${which}.m3u8`;
+  const url = withPlayKey(`${base}/m3u/${which}.m3u8`);
   const lib = url.startsWith('https:') ? require('https') : require('http');
   const body = await new Promise((resolve, reject) => {
     const req = lib.request(url, {
@@ -21258,8 +23841,24 @@ async function fetchIptvPlaylist(line) {
     }, (res) => {
       if (res.statusCode === 404) {
         res.resume();
+        try { g_cachedXteBase = ''; g_cachedXteBaseAt = 0; } catch (_) {}
         // 404 通常意味着 XTE.fpk 未安装/未启动，或端口不对
         reject(new Error(`HTTP 404：请检查 NAS 侧 XTE.fpk 是否已安装并启动（当前基地址 ${base}）。若 XTE 使用非默认端口，请在「设置 → 直播基地址」中填写完整地址（如 http://NAS_IP:34500）。`));
+        return;
+      }
+      if (res.statusCode === 401) {
+        res.resume();
+        reject(new Error('HTTP 401：XTE 已开启播放鉴权，需要访问令牌。请打开 XTE 后台「设置 → 播放地址鉴权」复制完整地址（结尾 ?k=…），把 k= 后面的令牌填到本客户端「设置 → 直播访问令牌」里。'));
+        return;
+      }
+      if (res.statusCode === 409) {
+        res.resume();
+        reject(new Error('HTTP 409：XTE 还没设置管理员账号。请先用浏览器打开 ' + base + '/ 完成初始化，再回来填令牌。'));
+        return;
+      }
+      if (res.statusCode === 429) {
+        res.resume();
+        reject(new Error('HTTP 429：登录/访问过于频繁被限速，请 60 秒后重试。'));
         return;
       }
       if (res.statusCode >= 400) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
@@ -21462,7 +24061,7 @@ ipcMain.handle('iptv:probe-lines', async (_e, opts) => {
 function probeLineLatency(base, line) {
   return new Promise((resolve) => {
     if (!base) return resolve({ line, ok: false, latencyMs: -1, error: 'no base' });
-    const url = `${base}/m3u/${line}.m3u8`;
+    const url = withPlayKey(`${base}/m3u/${line}.m3u8`);
     const start = Date.now();
     let lib;
     try { lib = url.startsWith('https:') ? require('https') : require('http'); }
@@ -23293,6 +25892,7 @@ ipcMain.handle('iptv:get-status', async () => {
       config: {
         enabled: false,
         iptvBaseUrl: s.iptvBaseUrl || '',
+        iptvPlayToken: s.iptvPlayToken || '',
         iptvLine: s.iptvLine || 'inner',
         favorites: Array.isArray(s.iptvFavorites) ? s.iptvFavorites : [],
       },
@@ -23315,6 +25915,14 @@ ipcMain.handle('iptv:set-config', async (_e, patch) => {
         next.iptvBaseUrl = v;
         const normAfter = normalizeIptvBase(v);
         if (normBefore !== normAfter) { g_cachedXteBase = ''; g_cachedXteBaseAt = 0; }
+      }
+      if (typeof patch.iptvPlayToken === 'string') {
+        next.iptvPlayToken = __iptvParseToken(patch.iptvPlayToken) || patch.iptvPlayToken.trim();
+      }
+      // 用户把后台复制的完整地址（…/m3u/inner.m3u8?k=xxx）直接粘进基地址：抠出令牌，基地址只留 origin
+      if (typeof patch.iptvBaseUrl === 'string') {
+        const tk = __iptvParseToken(patch.iptvBaseUrl);
+        if (tk) next.iptvPlayToken = tk;
       }
       if (['inner', 'ipv6', 'frp'].includes(patch.iptvLine)) next.iptvLine = patch.iptvLine;
       // v1.23.0：EPG 地址与缓冲秒数
@@ -23681,6 +26289,11 @@ app.whenReady().then(() => {
   // 已在每个 BrowserWindow 显式开启；这里再全局兜底，任何容器内附着 webview 时强制允许，
   // 避免升级新内核后页面白屏。保留既有 preload / partition / allowpopups 设置。
   app.on('web-contents-created', (_evt, contents) => {
+    // v5.3.42：Google / YouTube 页面加载完补页面世界指纹（UA-CH / webdriver）
+    try {
+      contents.on('did-finish-load', () => __gfixPage(contents));
+      contents.on('did-navigate', () => __gfixPage(contents));
+    } catch (_) {}
     if (!contents.isDestroyed()) {
       contents.on('will-attach-webview', (e, webPreferences, params) => {
         webPreferences.webviewTag = true;

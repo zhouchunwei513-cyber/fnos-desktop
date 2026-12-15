@@ -1,4 +1,4 @@
-﻿// 设置页 preload — 通过 contextBridge 暴露 fnosSettings API
+// 设置页 preload — 通过 contextBridge 暴露 fnosSettings API
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fnosSettings', {
@@ -54,6 +54,10 @@ contextBridge.exposeInMainWorld('fnosSettings', {
       // v3.0.27：悬浮球隐藏开关 —— v3.0.23 引入该开关时本白名单漏加此字段，
       // 导致设置页勾选"隐藏"后主进程永远拿不到真值、回落 false（关不掉、也不落盘）。
       hideAccountBall: typeof opts?.hideAccountBall === 'boolean' ? opts.hideAccountBall : undefined,
+      // v5.4.47：关闭应用窗口隐藏到托盘开关。v5.3.45 加了设置页复选框 + 主进程字段，
+      // 但本白名单漏放行 → 用户取消勾选点「保存界面设置」，主进程收不到 false 仍按文件值 true，
+      // 保存后回弹（与 v3.0.27 hideAccountBall / v3.0.70 四角同款坑）。
+      hideAppOnClose: typeof opts?.hideAppOnClose === 'boolean' ? opts.hideAppOnClose : undefined,
       // v4.0.31（用户需求 2）：悬浮球外观。和 v3.0.70 四角、v3.0.23 悬浮球开关同款坑 ——
       // 白名单漏一个字段，设置页保存后静默回弹，所以六个字段必须逐个放行。
       ballAppearanceMode: (opts?.ballAppearanceMode === 'custom' || opts?.ballAppearanceMode === 'follow') ? opts.ballAppearanceMode : undefined,

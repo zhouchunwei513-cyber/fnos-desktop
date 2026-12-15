@@ -298,6 +298,18 @@
         </label>
       </div>
 
+      <!-- v5.3.45（用户需求）：关闭应用窗时隐藏到托盘，需要时点托盘图标呼出 -->
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div>
+          <div class="hotkey-title">关闭应用窗口时隐藏到托盘</div>
+          <div class="hotkey-sub">开启（默认）：点应用窗口右上角 × 只是收起窗口，程序仍在后台，点托盘图标或托盘菜单「已隐藏的应用 → 显示窗口」即可原样呼出；要真正退出某个应用，按 <b>Shift 再点 ×</b>，或在托盘菜单「已隐藏的应用」里选「关闭应用（真正退出）」。关闭本开关：× 直接关掉窗口</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none">
+          <input type="checkbox" id="opt-hide-app-on-close" style="width:18px;height:18px;cursor:pointer" checked />
+          <span id="opt-hide-app-on-close-label" style="font-size:13px;color:var(--text-secondary,#aab0c0)">已开启（隐藏到托盘）</span>
+        </label>
+      </div>
+
       <!-- v4.0.31（用户需求 2）：悬浮球外观 —— 跟随标题栏 / 单独设置 -->
       <div id="ball-appearance-row" style="padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
@@ -482,6 +494,16 @@
         </div>
         <div style="flex:0 0 260px">
           <input type="text" id="iptv-baseurl" class="hotkey-input glass-input" placeholder="http://nas:34500" style="width:100%" />
+        </div>
+      </div>
+
+      <div class="hotkey-row" style="margin-top:10px">
+        <div class="hotkey-label">
+          <div class="hotkey-title">XTE 访问令牌</div>
+          <div class="hotkey-sub">XTE 5.2.6 起播放地址需要鉴权：打开 XTE 后台「设置 → 播放地址鉴权」，复制地址里 <code>?k=</code> 后面那段贴到这里；留空表示未开启鉴权。也可以把带 <code>?k=</code> 的完整地址直接粘进上面的基地址，会自动抠出令牌。</div>
+        </div>
+        <div style="flex:0 0 260px">
+          <input type="text" id="iptv-playtoken" class="hotkey-input glass-input" placeholder="如 8ebcc47b4b54b3303243c757" style="width:100%" spellcheck="false" />
         </div>
       </div>
 

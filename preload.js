@@ -1,4 +1,6 @@
 'use strict';
+// v5.4（2026-12）：微信窗口 —— Ctrl/Cmd+V 捕获（wechat:paste）、右键菜单（wechat:menu）、
+// helper 面板 API（window.fnosWechat：saveAs/openFile/revealFile/中转目录/传输历史/进度事件）。
 const { contextBridge, ipcRenderer } = require('electron');
 // v2.4.0（需求第一部分-3 / 2.5-1 / 2.6-2）：渲染进程统一日志 logger.js forRenderer——
 // console 输出 + 经既有 fnos:media-log IPC 汇入主进程日志文件（不新增 IPC 事件，前置约定 2）。
@@ -2495,4 +2497,141 @@ try {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
   })();
+} catch (_) {}
+
+// —— 微信（飞牛版）窗口：拖文件进窗口 = 直接发到微信（对接文档第 ④ 条）——
+try {
+  if (typeof process !== 'undefined' && process.argv && process.argv.indexOf('--fnos-wechat') >= 0) {
+    const { ipcRenderer, webUtils } = require('electron');
+    const pickPaths = (e) => {
+      const out = [];
+      try {
+        const dt = e && e.dataTransfer;
+        const files = dt ? Array.from(dt.files || []) : [];
+        for (const f of files) {
+          try {
+            const p = webUtils && webUtils.getPathForFile ? webUtils.getPathForFile(f) : (f && f.path) || '';
+            if (p) out.push(p);
+          } catch (_) {}
+        }
+      } catch (_) {}
+      return out;
+    };
+    try { ipcRenderer.send('wechat:preload-ready', String(location.href || '').slice(0, 120), String(process.argv.join(' ')).slice(0, 200)); } catch (_) {}
+    // —— v5.4 剪贴板双向：Ctrl/Cmd+V → 主进程统一读剪贴板三态后分发 ——
+    // 文件 → 复用既有 wechat:drop 上传管线；图片 → POST /api/clip/image；文字 → POST /api/clip/text。
+    // 为什么在这里拦：Selkies 页面会对 keydown 调 preventDefault 吃掉原生粘贴，
+    // 且 Chromium 只在可编辑元素上派发带文件的 paste 事件（画布页面收不到）。
+    let __wxPasteBypassTs = 0;   // 主进程「POST 失败 → 回退原生粘贴」时置位，放过这一次按键
+    try { ipcRenderer.on('wechat:paste-bypass', () => { __wxPasteBypassTs = Date.now(); }); } catch (_) {}
+    window.addEventListener('keydown', (e) => {
+      try {
+        if (!e || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        if (String(e.key || '').toLowerCase() !== 'v') return;
+        if ((Date.now() - __wxPasteBypassTs) < 1500) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcRenderer.send('wechat:paste');
+        try { ipcRenderer.send('wechat:dbg', { kind: 'clip-paste', via: 'v5.4' }); } catch (_) {}
+      } catch (er) {
+        try { ipcRenderer.send('wechat:dbg', { kind: 'clip-err', err: String(er && er.message).slice(0, 120) }); } catch (_) {}
+      }
+    }, true);
+    // —— v5.4 右键菜单：微信窗内右键 → 主进程弹原生 Menu（粘贴 / 粘贴文件 / 粘贴图片 / 粘贴文字）——
+    try {
+      window.addEventListener('contextmenu', (e) => {
+        try {
+          if (!e) return;
+          // v5.4.4：默认把右键完全让给微信自己的菜单（自建菜单会和它叠在一起）；
+          // 只有按住 Alt（或 Ctrl+Shift）再右键，才弹我们自己的菜单。
+          if (!(e.altKey || (e.ctrlKey && e.shiftKey))) return;
+          ipcRenderer.send('wechat:menu',
+            Math.round(e.screenX || 0), Math.round(e.screenY || 0),
+            Math.round(e.clientX || 0), Math.round(e.clientY || 0));
+        } catch (_) {}
+      }, true);
+    } catch (_) {}
+    // —— v5.4 helper 面板 API（小欧的前端通过这些方法调用；页面侧 window.fnosWechat.*）——
+    try {
+      const __wxApi = {
+        paste: () => { try { ipcRenderer.send('wechat:paste'); } catch (_) {} },
+        saveAs: (p) => ipcRenderer.invoke('wechat:save-as', String(p || '')),
+        openFile: (p) => ipcRenderer.invoke('wechat:open-file', String(p || '')),
+        revealFile: (p) => ipcRenderer.invoke('wechat:reveal-file', String(p || '')),
+        getRelayConfig: () => ipcRenderer.invoke('wechat:relay-get'),
+        setRelayDir: (d) => ipcRenderer.invoke('wechat:relay-set', String(d || '')),
+        listTransfers: () => ipcRenderer.invoke('wechat:transfers'),
+        syncFromWechat: () => { try { ipcRenderer.send('wechat:sync-in'); } catch (_) {} },
+        // v5.4.6：本机中转目录文件（可拖到桌面 / 双击打开 / 右键本机菜单）
+        listLocalFiles: (n) => ipcRenderer.invoke('wechat:local-list', Number(n) || 40),
+        localMenu: (p) => { try { ipcRenderer.send('wechat:local-menu', String(p || '')); } catch (_) {} },
+        // v5.4 drag-out：页面 dragstart 里先 e.preventDefault() 再调本方法；主进程校验白名单后 startDrag
+        startDrag: (p) => { try { ipcRenderer.send('wechat:dragstart', String(p || '')); } catch (_) {} },
+        onXfers: (cb) => {
+          if (typeof cb !== 'function') return;
+          ipcRenderer.on('wechat:xfers', (_e, d) => { try { cb(d); } catch (_) {} });
+        },
+        // v5.4.9：从远端「文件」气泡直接拖到本机（主进程代做拖拽源）
+        warmBubbles: () => { try { ipcRenderer.send('wechat:drag-warm'); } catch (_) {} },
+        dragOut: (o) => { try { ipcRenderer.send('wechat:drag-out', { rx: Number(o && o.rx) || 0, ry: Number(o && o.ry) || 0, cx: Number(o && o.cx) || 0, cy: Number(o && o.cy) || 0 }); } catch (_) {} },
+      };
+      try { contextBridge.exposeInMainWorld('fnosWechat', __wxApi); }
+      catch (_) { try { window.fnosWechat = __wxApi; } catch (_) {} }
+    } catch (_) {}
+    // v5.4.9：拖拽阶段/结果回传页面（页面侧监听 document 上的 wxh-drag-* 事件）
+    const __wxDragEmit = (name, d) => {
+      try { document.dispatchEvent(new CustomEvent(name, { detail: JSON.stringify(d || {}) })); } catch (_) {}
+    };
+    ipcRenderer.on('wechat:drag-out-stage', (_e, d) => __wxDragEmit('wxh-drag-stage', d));
+    ipcRenderer.on('wechat:drag-out-end', (_e, d) => {
+      const o = d || {};
+      try {
+        const ov = document.getElementById('overlayInput');
+        if (ov) {
+          const cx = Number(o.cx) || 0, cy = Number(o.cy) || 0;
+          const base = { bubbles: true, cancelable: false, clientX: cx, clientY: cy, screenX: cx, screenY: cy, button: 0, buttons: 0, view: window };
+          try { ov.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, base))); }
+          catch (_) { try { ov.dispatchEvent(new MouseEvent('mouseup', base)); } catch (_) {} }
+          try { ov.dispatchEvent(new MouseEvent('mouseup', base)); } catch (_) {}
+        }
+      } catch (_) {}
+      __wxDragEmit('wxh-drag-end', o);
+    });
+    // 诊断：把每一次 drag 事件都报给主进程（用户反馈拖拽无效时靠它定位）
+    const dbg = (kind, e) => {
+      try {
+        const dt = e && e.dataTransfer;
+        const files = dt ? Array.from(dt.files || []) : [];
+        ipcRenderer.send('wechat:dbg', {
+          kind,
+          href: String(location.href || '').slice(0, 90),
+          types: dt ? Array.from(dt.types || []).join(',') : '',
+          n: files.length,
+          names: files.slice(0, 3).map((f) => f.name).join('|'),
+          paths: pickPaths(e).slice(0, 3).join('|'),
+        });
+      } catch (_) {}
+    };
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((k) => {
+      try { document.addEventListener(k, (e) => dbg(k, e), true); } catch (_) {}
+    });
+    window.addEventListener('dragover', (e) => { try { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } catch (_) {} }, true);
+    window.addEventListener('drop', (e) => {
+      try {
+        const paths = pickPaths(e);
+        if (!paths.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        ipcRenderer.send('wechat:drop', paths);
+      } catch (_) {}
+    }, true);
+    try { document.addEventListener('drop', (e) => {
+      try {
+        const paths = pickPaths(e);
+        if (!paths.length) return;
+        e.preventDefault();
+        ipcRenderer.send('wechat:drop', paths);
+      } catch (_) {}
+    }, true); } catch (_) {}
+  }
 } catch (_) {}

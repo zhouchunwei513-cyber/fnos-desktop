@@ -1,3 +1,910 @@
+## 5.4.47（2026-12-15）
+
+用户工单：设置 →「界面」→「关闭应用窗口时隐藏到托盘」**取消勾选后点「保存界面设置」不生效**（还是「已开启（隐藏到托盘）」，重启也不变）。
+
+- 根因：`settings.js` 保存时把 `hideAppOnClose` 放进 `setUIOptions({...})`，主进程 `settings:set-ui-options` 也早已按 `opts.hideAppOnClose` 落盘（v5.3.45 加的）——**但 `settings-preload.js` 的 `setUIOptions` 字段白名单漏放行 `hideAppOnClose`**，IPC 传过去永远是 `undefined`；主进程于是回落 `loadSettings()` 文件里的旧值（`true`），保存后回弹。和 v3.0.27 hideAccountBall、v3.0.70 四角、v3.0.76 透明度是同款「白名单漏一个字段 → 保存静默无效」。
+- 修复（`settings-preload.js`）：`setUIOptions` 白名单补
+  `hideAppOnClose: typeof opts?.hideAppOnClose === 'boolean' ? opts.hideAppOnClose : undefined,`
+  主进程/设置页/落盘链路原本都对，仅此一处缺漏。
+- 影响面：改完后取消勾选保存即落盘 `hideAppOnClose:false`，应用窗点 ✕ 走系统关闭（不再 hide 到托盘）；重新勾上保存恢复隐藏到托盘。
+
+## 5.4.46（2026-12-15）
+
+用户工单：快捷方式打开「飞牛音乐」，点底部控制栏把歌曲展开成全屏播放页后，页面顶部内容（顶部菜单/头像/窗口按钮）被自绘标题栏压住。
+
+- 根因：全屏播放浮层是 React 内联 style 的 `position:fixed; inset:0; zIndex:55`（`data-now-playing-shell`，见 trim.music 前端 `data-now-playing-shell` 组件）。`/music` 走的是**专用让位分支**（`html>body{padding-top:var(--fnos-bar-h)}`，v4.0.79 起**不做 body transform**，避免播放条错位）——fixed 元素仍相对 **viewport** 定位，`top:0` 直接顶到自绘标题栏底下（zIndex 55 < 标题栏层），顶部内容被压住。
+- 修复（`titlebar-inject.js` `/music` 分支）：新增
+  `html>body [data-now-playing-shell]{top:var(--fnos-bar-h, 34px) !important;}`
+  ——用与 body padding-top 同一个变量把浮层下推一个标题栏高度，内联 `inset:0` 的 top 被 `!important` 覆盖后高度自然变为 `100vh − 标题栏`，底部仍贴 0。
+- 其它 fixed 元素不受影响：音乐 App 里其它 `position:fixed` 只有 a11y 隐藏节点（`aria-live` / focus sentinel），无视觉影响。
+
+## 5.4.45（2026-12-14）
+
+用户工单（续 5.4.44 ①）：内嵌窗应用不居中时靠近主程序窗口底部会**上下抖动**。录屏逐帧量测：窗口外框不动、底边锚定（y+height=778 恒定），顶边在 198↔207 两值反复跳（幅度 9px，2~10Hz，持续 1~2 秒），且与标题栏 ⚙ 图标出现同帧。
+
+- **抖动根因（实测定案）**：`--fnos-bar-h`（自绘标题栏让位高度）在两个值之间翻转 → `body` 的 `translateY(bar-h)` + `height:calc(100vh - bar-h)` 随之翻转，整页（含 fixed 标题栏）平移/收缩 ~9px = 录屏形态。受控实验（repro14）：把 `--fnos-bar-h` 从 34px 改 43px，内容底边精确上移 9px、回 34 恢复——幅度与录屏完全一致。
+- **翻转源**：`resolveSkinConfig()` 任何一环失败（fs 抖动 / manifest 半截 JSON / readdir 异常 / catch-all）都返回 `skin:null` → `--fnos-bar-h` 从皮肤高度掉回默认 34px，下一拍重取又恢复。皮肤高度 ≠ 默认（如 43px）时，两个值差 9px，正是抖动幅度。
+- 修复三件套（`main.js`）：
+  1. `resolveSkinConfig()` **粘性**：解析瞬断沿用上一次成功值（`__lastGoodSkin45`），只有用户显式关皮肤（`activeSkin` 为空）或换皮成功才更新；`resolve.miss` / `resolve.bad-manifest` 日志加 `sticky` 字段。
+  2. `saveSettings()` **原子写**：`writeFileSync(tmp) + renameSync`，杜绝进程被杀/磁盘抖动留下半截 JSON（半截 → 下次启动 `JSON.parse` 失败整份回默认 → `activeSkin` 瞬断 → 皮肤掉）。
+  3. `loadSettings()` 解析失败**先重试一次**再回默认（瞬时坏读下一拍就正常，直接回默认会造成设置瞬断）。
+- 附带验证：受控实验还证实 `--fnos-bar-h` 单独翻转只会动内容区；标题栏连动是因为 titlebar 元素在 `body` transform 的 containing block 内（titlebar-inject.js:3680 注释）。
+- 复现脚本与证据链：repro13/14（CDP 开内嵌窗 + hook 采样 + 受控翻转截图）、probe14/15（CDP target 定位）、win.move.trace 埋点（138 条全是拖拽链路，OS 窗口未动）。
+
+## 5.4.44（2026-12-14）
+
+用户工单：① 内嵌窗应用（程序内打开的那个）不居中时靠近主程序窗口底部会上下抖动；② 内嵌窗打开时默认在主程序里居中；③ 要记住窗口状态——最大化关闭后再打开还是最大化；④ 最大化还原后默认居中。
+
+- ②④：`main.js` `createAppWindowInner` 新增 `__winStateMode44`（`source==='in-app'` / `windowType:embed` / 带 `--fnos-embed-style` 的内嵌形态）——这类窗口**不再沿用上次的 x/y**，一律按当下主窗画布（`__mainContentRect41`，已减自定义标题栏）居中；尺寸仍沿用上次（用户调过的大小不丢）。
+- ③：`__winGeoSet` 增以 `max` 字段；`__saveGeo87` 不再「最大化就 `return`」（v4.0.87 的旧逻辑，导致最大化关闭后永远回到普通态），改为存 `getNormalBounds()` + `max:true`；建窗时 `__geoMax44` → `ready-to-show` 即 `win.maximize()`。
+- ④：`__recenter41` 增加两道守卫——最大化/全屏时不重排（否则会把最大化窗口挪成普通窗），以及快捷方式窗已有存档位置时不覆盖（历史现象：`appwin.geo87 restored 360,180` 紧接着被 `appwin.recenter43 fixed` 改回默认位）。新增 `unmaximize` 钩子 → 90ms 后按当下主窗画布重新居中。
+- ①抖动根因（录屏逐帧判读）：窗口外框不动，整页内容在 ±8~9px 之间反复上移/下移（顶边与底边同向位移），即**文档级滚动在震荡**——`body` 被注入 `translateY(bar)` + `height:calc(100vh - bar)` 后内容比视口多几像素，页面里的 focus/scrollIntoView 与回弹互拉。修法：`titlebar-inject.js` 新增 `__scrollGuard44()`——只有检测到「同位置来回震荡」（900ms 内 ≥6 次滚动事件、distinct ≤3、幅度 2~60px、方向反转 ≥2）才锁死文档滚动（`html,body{overflow:hidden}` + 回滚到 0），真实滚动越界（|y|>200）自动解锁，命中记 `appwin.scrolllock44`。
+- 复用分支补状态（同日追加）：内嵌窗关闭只是 `hide()` 到托盘，重开走 `__openAppByWindowType` 的 `open.reuse-popout` 分支，**不经过** `createAppWindowInner` 的 ready-to-show/maximize —— 于是「最大化关闭→重开」必然退回普通尺寸。新增 `__applyGeoOnReuse44(w)`：复用显示后按 `win-geo.v1.json` 的 `{normal尺寸, max}` 补状态（存了 max → maximize；否则 unmaximize + 90ms 后按主窗画布重新居中），日志 `appwin.reuse.max44` / `appwin.reuse.center44`；仅在窗口打上 `__fnWinStateMode44` 时生效。
+- 抖动：已用真实鼠标在单位机 A/B 拖测（`SetCursorPos`+`mouse_event`，40 步逐 px 采样）证伪「窗口 bounds 抖动」——快捷方式窗拖动 1:1 跟随、停手完全静止；历史上 `win-geo.v1.json` 存档也无抖动痕迹。按用户澄清收缩到「程序内打开（in-app / embed）」，本次先把默认落位改成居中（不再靠近底边），抖动若仍复现再按 in-app 专链继续定位。
+
+## 5.4.43（2026-12-10）
+- 拖拽取文件加兜底：无障碍树没列出气泡（或拖在非气泡处）时，改走微信右键「另存为」取原文件再交给系统拖拽
+
+## 5.4.42（2026-12-09）
+
+- 微信图片/视频气泡也能拖到桌面：命中媒体气泡时改走「让远端微信自己另存为」，侧车用 AT-SPI 读右键菜单 + pelorus 接管保存框，把原图/原视频落到中转 outbox，再下载到本机交给 startDrag。
+- 拖拽期间页面抑制指针事件并补发合成 pointerup，避免用户按住鼠标的动作打乱远端菜单。
+- bridge 新增 saveBubble(x,y)（POST /api/bubble/drag，超时 120s）。
+
+## 5.4.40（2026-12-09）
+
+- **微信「另存为…」→ 本机资源管理器**：远端微信右键文件点「另存为」时，侧车把导出文件接管到 NAS 中转 outbox（新接口 `GET /api/dlq` / `GET /api/dlq/file` / `POST /api/dlq/done`），客户端 2.5s 轮询下载到本机临时目录后弹**本机保存框**（带进度），选完位置即落盘。
+- **微信收到文件 → 桌面右下「拖我到桌面」小卡片**（远端 Linux 微信不发起系统级拖拽，改由本机发起真正的 `startDrag`）：卡片可按住拖到桌面/资源管理器、可「另存为…」「打开」，60s 自动消失。
+- 新增 IPC：`wxcard:drag|save|open|close`；bridge 收到 handoff 文件后回调主进程 `global.__wxOnIncoming`。
+
+## 5.4.38（2026-12-09）
+
+## 5.4.39 — 2026-12-09
+
+- 新增 IPC `wechat:local-list` / `wechat:local-menu`（配 `wechat-bridge.js#listLocal`）：列出本机中转目录文件，右键弹**本机**菜单（打开 / 另存为… / 资源管理器中显示 / 复制路径）；路径一律经 `__wxResolveDragPath` 白名单校验。
+- preload 暴露 `window.fnosWechat.listLocalFiles(n)` 与 `localMenu(path)`，供微信页面「本机文件」列表使用（拖拽 / 双击 / 右键）。
+
+- 收紧 5.4.37 的 Ctrl+V 钩子：只在微信窗（Selkies :608x）的 webContents 上挂 `before-input-event`，主窗 / 其它窗口的普通粘贴不受影响。
+
+## 5.4.37（2026-12-09）
+
+- 修复「复制粘贴发不了文件」：微信窗 Ctrl+V 之前一直没生效（页面侧 keydown 在部分布局下收不到，历史日志 `clip-paste` 恒为 0）。主进程改为 `webContents.before-input-event` 兜底：微信窗里按 Ctrl+V 直接走本机剪贴板三态（文件 > 图片 > 文字）上行，仍按回车才发送。
+- 回退 Selkies 原生粘贴时置 1.5s 抑制位，避免被自己的按键钩子二次拦截。
+- 起始行号/行为不变，未改动拖拽、发送按钮、handoff。
+
+## 5.4.36 — 2026-12-09
+
+- 微信窗内右键不再弹自建菜单（与微信自身菜单重叠）：改为 **Alt + 右键**（或 Ctrl+Shift + 右键）才弹；默认右键交给微信。
+- 相应功能在 NAS 侧微信助手面板「中转设置」里以按钮形式提供：粘贴（自动识别）/ 从微信同步到本机 / 打开本机中转目录。
+
+## v5.4.35（2026-12-07）— 修 FNID 登录后微信 404
+
+- 根因：微信容器直连改写用 settings.origin 拼 host，FNID 登录时是 `https://atp2025.fnos.net`，拼出 `http://atp2025.fnos.net:6080/`；FN Connect 隧道只暴露网关端口，容器端口必然 404（单位机 appwin.create.entry 实测）。
+- 新增 `__nasDirectHost()`：从 settings.history（按 lastConnectedAt 倒序）→ accounts → origin → 活跃 origin 取第一个非 `*.fnos.net` 的 host（局域网/Tailscale IP）；`__appLoadTarget`、`__openAppByWindowType` 两处微信改写统一使用。
+- 实测单位机候选 `100.106.124.125 | fnos.net | atp2025.fnos.net` → 选中 `100.106.124.125` → `http://100.106.124.125:6080/`。
+
+## v5.4.34 (2026-12-06)
+
+### 修复：/appview 应用窗「不露桌面」的不透明底不确定 + 标题栏磨砂被刷掉（5.4.32/5.4.33 收尾）
+
+- **现象**：同一台机上，`trim.setting` 窗的 `html` 计算底色是 `rgb(20,18,27)`，而
+  `trim.file-manager` / `trim.docker` / `trim.resource-manager` 三个窗是 `rgba(0,0,0,0)`
+  —— 不透明兜底在 5.4.32 里写的是 `html{background-color:#14121b !important}`（与 `__padStyle`
+  的 `__gifBg` 同特异性，靠注入顺序决定谁赢），所以只在部分窗口生效。
+- **A/B 实测（同一 docker 窗，CDP 注入前后各截一帧）**：把 `html` 整屏刷成 `#14121b` 会让
+  **24% 的标题栏像素变暗（max Δ130）** —— 等于把自绘标题栏的磨砂/皮肤「透出桌面壁纸」效果刷掉；
+  内容区几乎无变化（avg Δ0.31），说明内容区本来就被 `body` 的渐变兜住了。
+- **修法（只动 `/appview` 分支的 ④ 号规则，主窗/第三方页零影响）**：
+  - 特异性抬到 `html:root:root`（压过 `__gifBg` 的 `html{...}`，不再依赖注入顺序）；
+  - 底色改成 **只铺「标题栏以下」那块视口**：`background-image:linear-gradient(#14121b,#14121b)`
+    + `background-position:0 calc(--fnos-bar-h/--fnos-f)` + `background-size:100% calc(100% - 同值)`，
+    `background-color` 保持 transparent。这样标题栏条原样透明（磨砂不变），内容区下方永远有不透明兜底；
+  - 这张背景图同时顶替透明 GIF 的作用：`html` 的 `background-image` 非 `none` 时，`body` 背景
+    不会按 CSS 规范传播到 canvas（若改成 `background-image:none`，body 的蓝灰渐变会把标题栏条
+    一起铺满，磨砂退化成实色）；
+  - 补全屏兜底 `html[data-fnos-fs="1"]:root:root` → 全屏时铺满整屏。
+- **验证**：真机（单位机 100.80.161.44，5.4.34 热部署后）四个 appview 窗 `html` 计算值一致
+  （`background-image` = 渐变、`background-position` = `0px 34px`、`background-size` = `100% 672px`）；
+  trim.setting / trim.file-manager / trim.docker 三窗 `[class*=app-layout--window]` 与
+  `body-active` 均为 `[0,34,1149,672]`（= 标题栏以下的整个视口），`#LoginFooter` 不存在、
+  壳层泄漏 0 处；窗口最大化到 1920×1032 后仍是 `[0,34,1920,998]`；
+  真鼠标点 `#fnos-tb-max` → 窗口 1149×706 ↔ 1920×1032 来回切换正常。
+
+## v5.4.33 (2026-12-06)
+
+### 修复：9 个桌面内置模块窗的「假标题栏」（`fnos - 飞牛 fnOS` + `− □ ✕`）
+用户工单：模块窗顶部那条 bar 与影视/相册等普通应用窗不一致，要求换成客户端自绘标准标题栏。
+
+- **诊断证据（CDP 抓 DOM，9222）**：`/appview?anchor=trim.setting` 窗里 `#fnos-titlebar` 的子节点是
+  `#fnos-embed-logo`(display:none) / `#fnos-embed-title`="fnos - 飞牛 fnOS" / `#fnos-tb-dragstrip` /
+  `fnos-tb-min|max|close` —— 没有 `☰`、没有 `#fnos-tb-frost`、没有账号球，即命中 `buildEmbed()`
+  内嵌窗形态，**不是** SPA 画的；同时 `html{padding-top:34px}` + `body{transform:translateY(34px)}`
+  叠加，`#root` 落到 y=68，顶部多一条 34px 空白带。
+- **根因**：`createAppWindowInner` 的 `__embedAuto` 只对 `source==='shortcut'` 放行自绘栏，9 个模块走
+  路线 A（`/appview?anchor=<模块 id>`）在**程序内跳出**（`window.open`/新标签）链路被判进 embed 形态 →
+  传 `--fnos-embed-style` → `buildEmbed()` + `html` 内边距。
+- **修法（只动 `main.js`，一条收敛点）**：
+  - 新增 `__MODANCHORS533`（9 个模块 anchor）+ `__modAnchor533`（从 URL 的 `anchor=` 判定）；
+  - `__embedAuto`：命中模块 anchor 直接 `return false`（不传 `--fnos-embed-style`，走 `build()` 标准自绘栏）；
+  - 页面自带表头 `[class*="app-layout--header"]{display:none}` 的隐藏条件从 `__embedAuto` 放开到
+    `__embedAuto || __modAnchor533`，避免「双标题栏」。
+- **验证**：`trim.setting` / `trim.file-manager` / `trim.docker` / `trim.resource-manager` 四窗实测
+  `#fnos-titlebar` 子节点 = `fnos-tb-menu|dragstrip|min|max|close|bg|shape`、无 `#fnos-embed-*`；
+  `html` padding-top=0、`#root` top=34；SPA 表头 `display:none`、`#root` 内假窗控形扫描 0 命中；
+  真鼠标点 □ 最大化 → 再点还原、拖标题栏窗口跟随、点 — 最小化均生效。
+- **不回退**：普通应用窗（`/app/<id>`、第三方端口）判定逻辑未改；`/appview` 非模块 anchor 仍走原 embed 形态。
+
+## v5.4.32 (2026-12-06)
+
+### 修复：快捷方式打开的应用窗 ≠ 程序内打开（页脚「本站总访问量」+ 内容不铺满 + 桌面壳残留）
+用户原话：「除了标题栏外我要求快捷方式打开的页面和程序内打开的页面一致，要和程序内打开一样」。
+
+- **根因 1（页脚）**：`http://<nas>:5666/` 首页 HTML 引了访客统计 `https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js`，它在 `#LoginFooter` 里**异步**渲染「本站总访问量: N」。`/appview?anchor=<id>` 复用同一份 SPA 外壳 → 页脚和桌面层一起被渲染；程序内打开走桌面内 app-window 组件，不渲染这层壳。
+- **根因 2（不铺满）**：容器页应用窗自带 `trim-ui__app-layout--header`（本文件 v4.0.35 已 `display:none`），但 fnOS 的 `trim-ui__app-layout--body-active` 仍按 `h-[calc(100%-44px)]` 排 → 内容底部空出 44px 露出壳底色；窗口本身 `transparent:true`，未绘制区还会透出桌面壁纸/图标/dock。
+- **修法**（`titlebar-inject.js` 新增「v5.4.32 /appview 容器页一致性」段，**只**作用于 `--fnos-app-window` 顶层窗 + `/appview` 路径，主窗飞牛桌面零改动）：
+  - CSS：`#LoginFooter`/`busuanzi` 系节点/账号浮钮 `display:none`（对异步插入节点同样生效）；`app-layout--window` 撑满 `inset:0`、`body-active` 补成 `height:100%`（body 已被本文件下移 34px，等价 `top:标题栏高度` + `height:calc(100vh - 该值)`）；`html/body` 给不透明深色底 `#14121b`，消除透明区。
+  - JS：MutationObserver + 8 次定时补扫 + 2s 长轮询 30 次，覆盖 busuanzi 异步渲染与 SPA 重渲染；按 id/class/文本三路兜底移除页脚；把「铺满视口、位于应用窗之后、z 不高于应用窗」的壳层（壁纸/图标网格/dock/头像浮钮）隐藏，portal/modal/dialog/toast 等浮层一律豁免。
+  - 埋点：`fnos:media-log stage=appview.parity`，逐项留痕（hide/why/rect、state/hidden/bodyActive）。
+- **保留**：自绘标题栏（皮肤/圆角/窗控/拖拽区）不动，这是唯一允许的差异；主窗桌面行为外观完全不变。
+
+## v5.4.31 (2026-12-06)
+
+### 修复：单位机微信快捷方式打不开（resolve.v2 把活跃账号 host 当"其他账号"丢弃）
+- **根因**：`__resolveAppEntry` 的 `other-account-host` 检查把 `100.106.124.125`（Tailscale，活跃账号 host）当作"其他账号"丢弃，导致 memo URL `https://100.106.124.125:6081/` 被丢、选了 `http://atp2025.fnos.net:6080/`（远程域名不转发容器端口 → CONNECTION_REFUSED）。
+- **修法 1**：`other-account-host` 检查加例外——目标 host 是活跃账号 host 时不丢弃。
+- **修法 2**：`wechat.direct` 的 `__hintW` 检查从 `/:6080\b/` 扩展到 `/:608\d(\/|$)/`，覆盖端口 6081（音频口），确保改写触发后统一跳 `http://<host>:6080/`。
+
+## v5.4.30 (2026-12-06)
+
+### 修复微信应用两处问题
+- **单位机快捷方式打不开**：`wechat.direct` 改写用 origin 域名（`atp2025.fnos.net`）拼端口地址，远程域名不转发容器端口 6080 → `ERR_CONNECTION_REFUSED`。修法：优先用活跃账号的 host（Tailscale/LAN IP）拼端口地址。
+- **家里机四角黑色直角**：微信窗 `transparent:false + #0b0d12` 导致 CSS `clip-path` 裁不掉窗口底色。修法：改回 `transparent:true + #00000000`，clip-path 正常裁圆角。
+
+## v5.4.29 (2026-12-06)
+
+### 修复 v5.4.28 的白色直角方块
+- **现象**：不透明窗 + `win.setShape()` 在四角露出 Windows 窗口类白色背景（小方块）。
+- **根因**：`SetWindowRgn` 裁剪后被裁区域不透明，由窗口类默认白色背景刷填充。
+- **修法**：YouTube 窗改回 `transparent:true + '#00000000'`，恢复 `#fnos-yt-backdrop` CSS 圆角（顶=barCorner 半径、底=winCorner 半径，`calc(px / --fnos-f)` 跟随 DPI 缩放）。setShape 代码保留但不再依赖。
+- **验证**：四角外缘壁纸色透出（蓝/深蓝/红/蓝紫），无白色方块。
+
+## v5.4.28 (2026-12-06)
+
+### 用户反馈
+YouTube 应用窗：标题栏左上圆角外侧、窗口左下圆角外侧各有一块黑色直角区域，右上/右下却正常透出桌面壁纸。
+
+### 根因
+- 页面侧取证（CDP）：四角命中的元素全链 `background` 皆透明，唯一的实心层是 `#fnos-yt-backdrop`（fixed、z=-1、`border-radius:20px`、`#0f0f0f`）。
+- 也就是说：圆角外侧本来就没有任何页面像素，那 20×20 的方块是**窗口自己的底色**。窗口是逐像素透明窗（`#00000000`），四角本应透出桌面；该机（单位机，RDP + G 盘重定向 + 仅 HTTP 代理）上透明区没有逐像素合成，退化成黑色。
+- 为什么只有左侧黑：同一行像素右侧用的是页面/桌面的浅色，视觉上"正常"，本质仍是窗口透明区没合成——左右不对称只是底层窗口叠放不同，不是两套逻辑。
+
+### 修复
+1. `main.js`：YouTube 窗改为**不透明窗**（`transparent:false`）+ `backgroundColor:'#0f0f0f'`。
+2. `main.js`：新增 `appwin.yt.shape` —— 建窗后（ready-to-show/show/resize/restore/maximize/did-finish-load + 200/600/1500/3000ms）调用既有的 `__applyWinShape(win, topR, botR)`，半径取自偏好设置：上沿跟 `barCorner`、下沿跟 `winCorner`，与其它应用窗同源。
+3. `titlebar-inject.js`：`#fnos-yt-backdrop` 改为铺满整块矩形（`border-radius:0`），页面不再自己裁圆角——圆角由 Win32 区域在窗口层切，四角直接露出桌面。
+
+### 为什么这次能成
+前两次失败的原因分别是：①透明窗上 `SetWindowRgn` 被 DWM 忽略（5.4.8 结论，那是**透明**窗）；②页面 `clip-path` 裁根元素导致整页不绘制（A/B：734KB→3.7KB）。这次窗口是**不透明**窗，区域裁剪生效（`win.shape.apply rects=21` 已验证），而页面不再依赖任何裁剪。
+
+### 验证（单位机，5.4.28）
+- 日志：`appwin[main] win.shape.apply {"top":20,"bottom":20,"rects":41}`（窗口区域已按 20px 圆角裁出）。
+- 桌面合成取样（CopyFromScreen，窗口外扩 40px 无黑边）：左上 y=0 行内容从 x=14 收进到 x=8（圆角弧），左下最后 8 行是背景 → 四角都已镂空，露出的是桌面/背后窗口，不再是窗口底色。
+- 页面侧：`#fnos-yt-backdrop` 改为 `border-radius:0` 铺满整块矩形，页面不再自己裁角。
+- 关键坑：`__applyWinShape` 声明在 `try{}` 块内，块作用域下外层 `typeof` 取不到（静默跳过、无日志）→ 用 `globalThis.__fnApplyWinShape` 暴露后生效。
+
+## v5.4.26 (2026-12-06)
+
+- NAS 快照回落改用 **NAS 会话**（`currentPartition`）去取 `/app/youtube/api/{selfcheck,cookies/export}`：
+  这两个接口未带 NAS 登录态时回 `invalid token`，用 YouTube 窗自己的 `persist:youtube` 会话永远取不到。
+- 非 JSON 响应（如 `invalid token`）走 `yt.boot.nas.nonjson` 告警，并判定为「不可用」→ 不注入。
+
+## v5.4.28 (2026-12-06)
+
+### YouTube 窗口四角原生圆角（Win32 setShape）
+- **现象**：YouTube 窗口左上/左下（以及所有角落）有黑色直角方块，与偏好设置的 `barCorner=half-large` / `winCorner=half-large`（上两角 20px、下两角 20px）不一致。
+- **根因**：YouTube 窗口用 `transparent:true + '#00000000'`（逐像素透明），DWM 合成时四角漏出 YouTube 页面底色 `#0f0f0f`。页面级 clip-path 裁 `html` 根元素会让 Chromium 整页不绘制（黑屏，实测截图 3.7KB vs 734KB）；裁 `body`/`ytd-app` 则盒子高度不等于视口，表现不出窗口四角。
+- **方案**：YouTube 窗改 `transparent:false + backgroundColor:'#0f0f0f'`，用 `win.setShape(rects)` 按 `barCorner`（上）+ `winCorner`（下）裁出原生圆角。页面 `#fnos-yt-backdrop` 改铺满矩形（`border-radius:0`），不再自己裁角。
+- **底部圆角 bug 修复**：`__band(r, atBottom)` 的 `dy2` 方向反了——顶部 band `i2=0` 是窗口顶行（应裁最多），底部 band `i2=0` 是弧心行（应裁 0），原代码两者用同一公式导致底部该裁的没裁。修正：`const dy2 = atBottom ? i2 : (r - i2 - 1);`。
+- **验证**：`yt.shape.rects {"top":20,"bottom":20,"dx":0,"dy":0,"W":1149,"H":679,"n":41}` 日志正常；四角放大图底部两角壁纸色透出，顶部两角有圆角弧线。
+- **注意**：不透明窗会让页面四周露出窗口底色（`#0f0f0f`），但配合 `setShape` 原生裁剪后四角正确镂空。此方案仅适用于 Windows（macOS 仍走 `roundedCorners`）。
+
+## v5.4.27 (2026-12-06)
+
+- `yt:import-cookies` 导入后立即执行 §11.4 自检，并把 `{total, sid, sapisid, secureLost, names}` 回执
+  作为 IPC 返回值；`secureLost !== 0` 时 `ok=false`（让调用方/UI 能直接看到问题）。
+
+## v5.4.25 (2026-12-06)
+
+### 修复（CLIENT-HANDOFF §11：注入残缺 cookie → Google 报「Cookie 设置存在问题」）
+
+- `__ytApplyCookies()`：保留 `domain` 前导点；`__Host-` 前缀**不设 domain**（Chromium 否则整条丢弃）；
+  `__Secure-/__Host-` 一律 `secure:true`；补 `sameSite:'no_restriction'`（跨站登录必需）；`url` 定位作用域。
+- `__ytCookieRestore()`：同样对 `__Host-` 去 domain。
+- 新增 `__ytCookieSelfCheck()`：注入后打印 `total / sid / sapisid / secureLost / names`，
+  `secureLost` 必须为 0（§11.4 自检）。
+- NAS 快照不再当默认来源：回落前先 `GET /app/youtube/api/selfcheck`，`loggedIn !== true` 直接弃用（§11.5.3）。
+- YouTube 窗分区改名 `persist:youtube`（§11.5.1，持久分区；不带 `persist:` 的关窗即清空）。
+
+## v5.4.24 (2026-12-06)
+
+### 修复（活跃账号 host 免「归位」）
+`__launchAccountFix()` 会把「另一账号 host」的应用地址归位到当前登录 origin；单位机上 `settings.origin`
+与主窗停在 `atp2025.fnos.net`，而活跃账号是 `http://100.106.124.125:5666`（Tailscale），于是应用被
+从 Tailscale 搬回远程域名。现在目标 host 等于活跃账号 host 时直接返回，不再归位。
+
+## v5.4.20 (2026-12-06)
+
+### 修复（YouTube 快捷方式落到「应用不存在」壳）
+v5.4.18 修好「网关端口被误当服务端口」后，manifest 里 youtube 会解析成 `https://<网关>/app/youtube/`
+（该路径在网关是 404，只有 NAS 的 90 端口转发才有效），窗口停在 appview 壳里。
+而 v5.4.0 的直连改写只认 `:34530` 或 appId，`/launch` 链路拿不到 appId 时不会改写。
+现在在建窗入口统一兜底：只要是 YouTube 应用窗，入口地址一律归一为 `https://www.youtube.com/?hl=zh-CN&gl=CN`。
+
+## v5.4.21 (2026-12-06)
+
+### 修复（清单同名多条时选错 host）
+`__manifestSameHostUrl()` 新增「活跃账号 host」加权（1e17）：`settings.origin` 可能停在旧远程域名
+（`atp2025.fnos.net`）而真正在用的是 `accounts` 里 `isActive=true` 那条（`http://100.106.124.125:5666`，
+Tailscale 地址）。此前同档只按 live host 打分，会挑中未登录的远程域名。
+
+## v5.4.22 (2026-12-06)
+
+### 修复
+`accounts` 的活跃标记字段是 `isActive`（不是 `active`），v5.4.21 的加权因此没生效；两种写法都认。
+
+## v5.4.23 (2026-12-06)
+
+### 修复（Tailscale 地址被改写成远程域名 → 应用超时回落飞牛主页面）
+`__launchUrlNormalize()` 规则 1「内网 host → 当前登录域名」把 `100.106.124.125:5666`（Tailscale CGNAT
+`100.64/10`）当成「内网」改写成了 `atp2025.fnos.net`，单位机连不到该域名 → probe 超时 → 回落 appview 壳。
+现在：目标 host 等于**活跃账号** host 时，绝不做 host 替换。
+
+## v5.4.19 (2026-12-06)
+
+### 修复（用户工单：单位机 YouTube 窗 `ERR_CONNECTION_TIMED_OUT`，单位机本身有代理）
+
+**现象**：单位机（WinINET 代理 `127.0.0.1:7890` 已启用、`curl youtube.com` 经代理 200）打开 YouTube 应用窗后
+`appwin.error-page kind=network code=-118 ERR_CONNECTION_TIMED_OUT`，随后回落到 `appview?anchor=youtube` 壳（看起来像飞牛页面）。
+
+**根因**：v3.0.49 的 `installNasDirectProxy()` 对所有 `persist:nas-*` 会话强制 `setProxy({mode:'direct'})`，
+目的是绕开系统代理去连局域网 NAS。而 YouTube 窗（v5.4.0 起顶层直连 `www.youtube.com`）
+复用的正是当前账号的 `persist:nas-*` 会话 → 也被强制直连。
+- 家里机能出去：它的代理是全局 TUN（直连也走代理），所以一直没暴露；
+- 单位机只有 HTTP 代理（无 TUN）：直连 youtube.com 必超时。
+
+**修复**：YouTube 窗改用独立会话 `persist:yt-direct`（不再被 NAS 直连策略接管），建窗后显式
+`setProxy({mode:'system'})`；`appwin.partition.force` 的「强制跟随主窗账号」守卫对 YouTube 窗跳过。
+NAS 页面仍在原分区、仍走 direct，互不影响。
+
+**验证**：单位机 5.4.19 打开 YouTube 快捷方式 → 页面正常加载（回执见 TASKS.md T174）。
+
+## v5.4.18 (2026-12-06)
+
+### 修复（用户工单：单位机上 DSH / YouTube 的应用快捷方式打开后跳飞牛主页面）
+
+**现象**：家里机正常；单位机（Administrator@100.80.161.44）双击 `DSH`、`YouTube` 快捷方式，
+窗口打开的却是飞牛主页面（YouTube 窗最后停在 `https://<nas>:5667/login?redirect_uri=%2F%3Fhl%3Dzh-CN%26gl%3DCN`）。
+
+**根因（日志链路实证）**
+```
+launch.url.from-shortcut.stale  url=http://100.106.124.125:5666/app/fn-deepseek-harness
+resolve.source  src=manifest.same-host  to=https://atp2025.fnos.net:/app/fn-deepseek-harness   ← 空端口坏地址
+launch.probe    ok=true status=200                                   ← 200 其实是登录/主页 HTML
+launch.svc-port from=…/app/fn-deepseek-harness  to=http://100.106.124.125:5666/   ← /app/<名字>/ 被整段丢掉
+launch.entry-final url=http://100.106.124.125:5666/  kind=direct
+url.stale-host-fix from=http://100.106.124.125:5666/  to=https://atp2025.fnos.net/
+```
+三处叠加：
+1. `__appUrlFromService()` 拼接时**端口为空仍加冒号**，生成 `https://atp2025.fnos.net:/app/...`，并被写进 `apps-manifest.json`；后续 probe 该地址拿到登录页 200，误判"可达"。
+2. `__appServiceBase()` 用"端口是否等于网关端口"判断服务端口。单位机 `live origin` 是 **https:5667**、清单里应用地址是 **http:5666**（同一网关的 http/https 两面），5666≠5667 被当成"应用服务端口"，于是 v5.3.50 的改写把入口 `/app/<名字>/` 换成 `:5666/` 根 = 飞牛主页面。YouTube 同链路被换成 `:34530/` 代理根 → 未登录 → 跳 5667 登录。
+3. `__manifestSameHostUrl()` 只认同 `live origin` 的 host，且同名多条时按时间取最新，结果选中 `atp2025.fnos.net`（settings.origin 里的旧远程域名）那条坏记录；真正活跃账号 `http://100.106.124.125:5666` 的记录被排除。
+
+**修复**
+- 端口为空时不拼冒号（不再产生 `host:/path` 坏地址）。
+- 80/443/5666/5667 一律视为**网关端口**（同一台 NAS 上不可能是应用服务端口）→ `/app/<名字>/` 不再被改写成根；34530 等真服务端口行为不变（家里机不受影响）。
+- 清单同名多条：候选 host 扩展到"已登记账号 host"，排序 = live host 且端口一致 > 已登记账号 host > 其它；并跳过空端口坏 URL。
+
+**验证**（app.asar 5,705,034 B / sha256 `3448A7037CA7C57F9068531FA0436FBAE266A60897444C79F3D942F94451E840`）
+- 单位机：DSH 快捷方式 → `https://atp2025.fnos.net/app/fn-deepseek-harness`，页面正常渲染（截图 `deliverables/fnos-pc-5.4.18/unit-dsh.png`）；YouTube 快捷方式 → `https://www.youtube.com/?hl=zh-CN&gl=CN`，不再打开飞牛主页面。
+- 家里机：DSH → `http://192.168.31.101:5666/app/fn-deepseek-harness`、YouTube → `https://www.youtube.com/`，均正常，无回归。
+- 已知限制：单位机没有代理，`youtube.com` 直连会 `ERR_CONNECTION_TIMED_OUT(-118)`，客户端随后回落到 `appview?anchor=youtube` 壳（看起来仍是飞牛页面）；这是网络环境限制，与启动解析无关。
+
+## v5.4.17 (2026-12-06)
+
+### 修复（用户工单：YouTube 窗四角的两处黑色直角要消失，外形与偏好设置一致）
+
+**现象**：标题栏红色圆角外侧的左右两块、以及窗口下两角，各有一个深色（#0f0f0f）直角方块，
+和相册等普通应用窗（四角透出桌面）不一致。
+
+**定位（家里机实测，不是推断）**：
+- `document.elementFromPoint` 沿父链打印：左上角 `#fnos-titlebar`（圆角 20px）下面就是
+  `html` 的 `rgb(15,15,15)`；左下角链是 `#contentContainer`/`#guide`/`#content`/`ytd-app`/`body`/`html`。
+  → 黑块不是我们画的层，是 **YouTube 页面自己的底色**；
+- 截图逐像素：黑块内取样 `(60,700)/(90,720)/(50,760)` 全为 `(15,15,15)`，
+  正常内容区 `(300,700)=(253,242,235)`，桌面壁纸 `(81,29,24)` → 黑块在窗口内部、不透明；
+- 窗口是逐像素透明窗，四角本应由页面 `clip-path` 镂空，但 v5.4.16.1 已证明
+  **给该页根元素加 clip/mask 会让合成层整页不绘制（3.7KB vs 734KB）= 黑屏**。
+
+**修复**：换一条不依赖 clip 的路 —— 让页面四角「真的没有像素」：
+1. 把 `html/body/ytd-app/ytd-watch-flexy/#content/#contentContainer/#page-manager/
+   #masthead-container/#guide/ytd-masthead/#background/#page/#columns/#primary/#secondary`
+   的 `background-color` 设成 `transparent`、`background-image` 设成 `none`（inline `!important`，
+   样式表里的 `!important` 会被 YouTube 的 `html[dark]` 规则压过去）；
+2. 在 `documentElement` 下铺一块固定定位的 `#fnos-yt-backdrop`：
+   `position:fixed;inset:0;pointer-events:none;z-index:-1;background:<页面原本底色>`，
+   **圆角取偏好设置**——上沿跟【标题栏四角】（`barCorner`），下沿跟【窗口四角】（`winCorner`），
+   都由 `__tbCornerRadius()` 换算，全屏（`html[data-fnos-fs="1"]`）时归零；
+3. SPA 换页/换视频后重新铺（`yt-navigate-finish` / `yt-page-data-updated` / `yt-player-updated` / resize）。
+
+**验证（家里机 CDP `Page.captureScreenshot` + 像素 alpha 取样，`ytbg8.ps1`）**：
+- 背景透明后：左上 `(2,2)`、左下 `(2,703)`、右上 `(1135,2)`、右下 `(1135,703)` 全部 `alpha=0`（透出桌面），
+  中心 `(569,353)` 仍不透明，页���不黑、截图不挂；
+- 铺底板后：四角仍 `alpha=0`，`(10,696)=(15,15,15,255)` 为底板本体，`(10,10)=(152,25,25,255)` 为标题栏叠在底板上。
+
+**滚动会复发（用户复测发现）**：首屏第一次滚轮滚动时 YouTube 会重建 masthead / `#contentContainer`
+等节点并重新写回底色，inline 透明样式随旧节点一起消失 → 黑直角回来。补齐三层兜底：
+`scroll`（capture + passive + 120ms 节流）重铺、`MutationObserver`（childList + style/class）重铺、
+样式表兜底（`html:root:root …{background:transparent !important}`，用双 `:root` 提高特异性压过 `html[dark]`）。
+真凶实测：滚动后 YouTube 才插入 `div#frosted-glass.with-chipbar`（`position:fixed;top:0;height:112;z-index:2018;background:rgba(15,15,15,.8)`），它盖在标题栏下面把两个上角涂成深色 —— 已一并纳入透明名单与样式表兜底。
+
+**放弃的两条路（记下来，别再试）**：
+- 不透明窗 + `win.setShape()` 原生圆角：区域生效（`win.shape.apply rects=21`），但页面四周露白，比黑角更糟；
+- 页面根元素 `clip-path` / `mask-image`：整页不绘制（黑屏）。
+
+## v5.4.16 (2026-12-06)
+
+### 修复（用户工单：YouTube 窗的标题栏四角/高度、窗口四角要和偏好设置一致）
+
+**现象**：偏好设置里「标题栏四角 = 大半圆角」「窗口四角 = 大半圆角」，但 YouTube 独立窗
+顶部是一条 56px 的方角红带、窗口四角全是直角；其它应用窗（相册等）却是 34px 高、
+上两角 20px 圆 + 下两角 20px 圆的正常形态。
+
+**根因**：`titlebar-inject.js` 里有三处 YouTube 专用特判，把几何从通用链路里摘了出去：
+1. `__applyWinCornerStyle()` 命中 youtube.com 时提前 return，并写
+   `clip-path:none !important;border-radius:0 !important` —— 窗口四角被强制成直角；
+2. `__fixBarRadius()` 命中 youtube.com 时改走 `__ytBarMerge()`，后者用
+   `height:56px !important` 把标题栏钉死在 56px（皮肤默认 34），并另建 `#fnos-yt-band`
+   画底色，标题栏本体 `border-radius:0` —— 标题栏四角/高度都不再跟偏好设置；
+3. `main.js __YT_LAYOUT_CSS` 里 `#masthead-container{top:0}` + `#page-manager{margin-top:56px}`
+   是按「合成一行」写死的，与标题栏实际高度无关。
+
+**修复**：
+- 删除 `__ytBarMerge()` 及其全部调用点（`__fixBarRadius`、`__applyWinCornerStyle`、bar 挂载处），
+  YouTube 窗回到与其它应用窗完全相同的链路：高度取皮肤 `titlebar.height`，
+  圆角取【标题栏四角】(barCorner)，窗口外形取【窗口四角】(winCorner)。
+- `__applyWinCornerStyle()` 去掉 YouTube 提前 return，窗口外形统一写
+  `clip-path:inset(0 round <上两角> <上两角> <下两角> <下两角>)`。
+- `main.js __YT_LAYOUT_CSS` 改成按标题栏实际高度下移：
+  `#masthead-container{top:calc(var(--fnos-bar-h,34px)/var(--fnos-f,1))}`、
+  `#page-manager{margin-top:calc(56px + 同一值)}`；同时撤掉为「合成一行」加的
+  `#start padding-left:96px` / `#end padding-right:150px` / masthead 透明底色。
+
+**为什么现在才敢开页面裁剪**：v5.4.3/v5.4.8 记录「html 上有 clip-path 就会让 YouTube 首页
+续拉恒 31 条」的结论经家里机 A/B 实测被推翻——只加 clip-path 时滚动续拉正常
+（items 31 → 127，scrollY 10038，scrollHeight 13635）；真正掐死续拉的是当时连带把滚动
+交给 body 的那套让位壳（`html{overflow:hidden}` + `body{overflow-y:auto}`）。
+所以本轮**保留**「YouTube 不挂让位壳、滚动交还页面」的分支，只恢复页面裁剪与标题栏圆角。
+
+### 续拉与圆角的冲突（本轮实测，务必记住）
+
+YouTube 首页的续拉靠 IntersectionObserver，html 上的 `clip-path` 会把它看到的可视矩形裁小，
+于是**滚到底也不触发下一批**（家里机同一窗口实测：有裁剪 items 恒 31 / scrollHeight 4034；
+去掉裁剪 31 → 55、scrollHeight 6245）。这和 v5.4.3 的观察一致，只是当时归因偏到了「让位壳」。
+
+折中实现（`titlebar-inject.js` 的 `__applyWinCornerStyle`）：YouTube 窗的窗口裁剪只写
+`html:root`（不写 `body`，body 上的裁剪同样会掐死续拉），并且**滚动期间临时撤掉裁剪**
+（`html.fnos-scrolling{clip-path:none !important}`，滚动停止 900ms 后恢复）。
+静止时四角按偏好设置圆角，滚动时恢复矩形，肉眼几乎无感。
+
+**验证（家里机 100.102.61.4，app.asar 热部署 v5.4.16）**：
+- 探针回执：`barH=34`（皮肤默认，不再是 56）`barR="20px | 0px"`（上两角 20、下两角直角）、
+  `--fnos-bar-h=34px`、`html clip=inset(0 round 0 0 20px 20px)`、`body clip=none`、
+  `masthead top=34`、`page-manager top=90`（= 34 + YouTube 自己 56）、`start padding=0`。
+- 续拉：新开窗后 4 次真实滚轮 → `items 0 → 31 → 55`、`scrollY=3600`，续拉正常。
+- 相关日志：`corner.apply`/`titlebar.injected` 已在 5.4.15 记过；本轮只补 `ytScrollClip:true`。
+- 说明：家里机当前 RDP 会话已锁屏，`CopyFromScreen` 抓到全黑，桌面级截图待用户端确认。
+
+## v5.4.15 (2026-12-05)
+
+### 修改
+- 合并行的层级重排：皮肤底色从标题栏移到独立底带 `#fnos-yt-band`（z-index 1000），
+  标题栏本身透明、只留按钮（z-index 2147483647）。命中顺序变成
+  页面 < 底带 < YouTube masthead(2020) < 我们的按钮 —— 于是控件不再被红底盖住，
+  同时整条 56px 仍是皮肤色、圆角按【标题栏四角】画。
+
+### 打包 / 验收（2026-12-06）
+- Windows 安装包：`dist/FNOS-5.4.15-setup.exe`，152,370,322 字节，
+  sha256 `cc244d92b42cb942872b765e641bc442d3074e02754825fd9f6ef7c470c8713a`。
+- **构建位置改为单位机**（Windows 原生 makensis / signtool）：NAS 上 `npm run dist:setup`
+  在 NSIS 阶段调用 wine 给 exe 打签名，NAS 无 wine 会失败（`spawn wine ENOENT`，
+  只产出 236KB 残包；`signAndEditExecutable=false` / `signExecutable=false` 均无法绕过）。
+- 家里机（100.102.61.4）静默安装升级成功：`FNOS.exe` 文件版本 5.4.15 / 产品版本 5.4.15.0，
+  `resources/app.asar` 4,989,084 字节；`/diag action=state` 回执 `version=5.4.15`。
+- YouTube 窗 CDP 探针回执：`ready=complete, barH=56, barR=0px, barBg=rgba(0,0,0,0),
+  cTop=0, pm=56, it=31, imgs=61, mhBg=rgba(0,0,0,0)` —— 即 v5.4.15 的「底带透明 + 标题栏
+  56px + 内容自 56px 起」全部落地，v5.4.15 遗留的 `barBg=rgba(186,28,28,0.35)` 疑点已消除。
+- 验收截图（主窗 / 相册独立应用窗 / YouTube 窗）：`DS1/deliverables/fnos-pc-5.4.15/`。
+
+## v5.4.14 (2026-12-05)
+
+### 修复
+- 合并行里标题条是透明的（`.bg` 被擦掉后只剩半个身位）：v5.4.9 写的那条
+  `#fnos-titlebar{background:transparent !important}` 一直留着，压过了皮肤底色。
+  现在只隐藏磨砂层/底图层，高度 56px、底色、圆角统一由 `__ytBarMerge()` 落 inline。
+
+## v5.4.13 (2026-12-05)
+
+### 修复
+- YouTube 窗标题栏仍是 34px：`build()` 里那句 `__ytBarMerge(bar)` 在这个窗口根本走不到
+  （`build()` 还没执行），而 `__fixBarRadius()` 是 `applyStyle()` 里调用的、拿得到 bar。
+  现在 `__fixBarRadius()` 的 YouTube 分支直接转调 `__ytBarMerge(bar)`，并把原来强制的
+  `border-radius:0` 去掉 —— 标题栏圆角恢复按【标题栏四角】设置画（大半圆角 = 上两角 20px）。
+  masthead 底色已置透明，所以圆角外侧露出的是桌面，不再是黑块。
+
+## v5.4.12 (2026-12-05)
+
+### 修改（按用户标注纠正合并方式）
+- 标题栏恢复成「在内容区上方」：它自己是 56px 高、保留皮肤底色的实体条，YouTube 的
+  masthead 背景置透明、控件搬进这条带子，页面内容从 56px 开始 —— 两者不再互相覆盖。
+- 标题栏圆角回到按【标题栏四角】设置绘制（大半圆角 = 上两角 20px、下两角直角），
+  不再一律 0px。
+
+## v5.4.11 (2026-12-05)
+
+### 修复
+- 合并行只生效了一半：标题栏仍是 34px 红底（YouTube 一行浮在它下面 22px 处）。原因是
+  `__applyWinCornerStyle()` 执行时 `#fnos-titlebar` 尚未挂到 `documentElement`，
+  取到 null 后静默跳过。改为在 0/300/800/1600/3000ms 上重试 `__ytBarMerge()`，
+  bar 挂上后再把高度、底色、直角、隐藏磨砂层一次性落下去。
+
+## v5.4.10 (2026-12-05)
+
+### 修复
+- v5.4.9 里把标题栏改 56px/透明的代码写在 `__applyWinCornerStyle()` 里，而它执行时
+  `#fnos-titlebar` 还没挂到 DOM（`build()` 后面才 `root().appendChild(bar)`），实测 `barH` 仍是 34。
+  新增 `__ytBarMerge(bar)` 并在 `root().appendChild(bar)` 之后立刻调用，58px 合并行才真正生效。
+
+## v5.4.9 (2026-12-05)
+
+### 修改（YouTube 窗：顶栏与标题栏合成一行）
+- 用户标注工单：把 YouTube 顶栏（☰ / Logo / 搜索 / 创建 / 通知 / 头像）挪到标题栏那一行。
+  现在 `#masthead-container` 贴 `top:0`，内容区 `#page-manager` 从 56px 开始；
+  我们的 `#fnos-titlebar` 在 YouTube 窗改成**透明 + 56px 高 + 直角**（磨砂层隐藏），
+  只剩 ☰/下载 与 —□✕ 两组按钮浮在两端，中间留给 YouTube 自己的控件。
+  `ytd-masthead #start` 左内边距 96px、`#end` 右内边距 150px，避开我们的按钮。
+
+### 修复
+- 标题栏与内容之间那条 34px 黑带彻底消除：真正的原因是 `titlebar-inject.js` 里
+  **应用窗的固定顶栏补偿**（`__compFixedTop`）给 `position:fixed` 的 `#masthead` 写了
+  `translate: 0 34px`，与 `#masthead-container{top}` 叠加。YouTube 窗现在整段跳过该补偿。
+- `__fixBarRadius()` 在 YouTube 窗直接返回 0px：方角窗下标题栏若保留 10px 圆角，
+  两角外侧会露出黑块。
+
+## v5.4.8 (2026-12-05)
+
+### 修复（YouTube 窗三个观感问题）
+- 标题栏两个圆角旁边出现**黑色直角** + 下半部分是白块：`win.setShape()` 在 Windows 透明窗上不可用
+  （切掉的外形区不是透明而是黑块，且 rect 表按建窗尺寸算、resize 后下半不绘制）。改为**方角**：
+  页面不写 `clip-path`、`#fnos-titlebar` 也置直角。
+- 标题栏与页面之间多出 34px 黑带：`__watchFixedTop()` 会给 `#masthead` 写 `translate: 0 34px`，
+  与我们给 `#masthead-container` 的 `top: 34px` 叠加成 68px。YouTube 窗跳过该逻辑，
+  让位统一由 `__YT_LAYOUT_CSS` 负责。
+
+## v5.4.7 (2026-12-05)
+
+### 修复
+- YouTube 窗**复用**时不再注入登录态：关闭后再点快捷方式走的是 `open.reuse-popout` 分支，
+  不经过 `createAppWindow`，v5.4.6 的 `__ytBootCookies` 只在建窗时调用。现在复用分支也补一次。
+
+## v5.4.6 (2026-12-05)
+
+### 修复
+- YouTube 直连在**快捷方式链路**下完全没生效（窗口拉的是 NAS 网关外壳、登录态也没注入）：
+  快捷方式走 `launch → __openAppByWindowType → createAppWindow`，不经过 `__appLoadTarget`
+  （实测那两次开窗日志里连 `appwin.popout.load` 都没有）。现在在统一开窗入口
+  `__openAppByWindowType` 里改写目标为 `https://www.youtube.com/?hl=zh-CN&gl=CN`，
+  开窗后立刻 `__ytBootCookies(win)`（本地快照优先，空则回落 NAS `/api/cookies/export`）并设 Chrome UA。
+
+## v5.4.5 (2026-12-05)
+
+### 修复
+- YouTube 登录态本地快照 `yt-cookies.json` 一直写不出来（CLIENT-HANDOFF §9）：`__ytCookieSave` 原来按
+  `ses.cookies.get({domain: '.youtube.com'})` 逐个域取，Electron 对带前导点的域匹配不到任何 cookie →
+  `uniq.length === 0` 直接 return，文件永远不存在。改成一次 `get({})` 全量取，再按后缀自己匹配。
+
+## v5.4.4 (2026-12-05)
+
+### 修复
+- YouTube 直连窗标题栏与页面之间多出 34px 空白（实测 `#masthead-container` 的 `top` 被算了两次=68px）：
+  `__YT_LAYOUT_CSS` 原来同时给 `ytd-masthead#masthead` 和 `#masthead-container` 写 `top`，
+  后者是 `position:fixed` 外壳、前者是它内部的相对布局 → 叠加。现在只下移 `#masthead-container`。
+
+## v5.4.3 (2026-12-05)
+
+### 修复
+- **YouTube 首页无限滚动仍然不加载（5.4.2 之后唯一遗留）**。A/B 定位到「页面级圆角裁剪」：
+  运行时把 `#fnos-win-corner`（`html:root,html:root>body{clip-path:inset(0 round …)}`）disable 掉后，
+  同样的滚轮事件 items 31 → 55 → 103、`scrollHeight` 4058 → 11137；开着时恒为 31，且
+  `body.getBoundingClientRect().height` 被裁成 0。结论：`clip-path` 挂在根/body 上会让
+  YouTube 的续拉骨架屏永不触发（`ytInitialData` 里 continuationCommand 是有值的）。
+- 修法：YouTube 直连窗不再写页面 `clip-path`，圆角改由主进程 `win.setShape()`（win32/linux 实验 API，
+  窗口外区域不绘制、不接收鼠标）在**窗口级**裁剪；`titlebar-inject.js` 只把半径
+  （`top`/`bottom`）通过 `fnos:win-shape` 发给主进程，`main.js` 用 1px 行矩形拟合圆角并在 resize 时重算
+  （日志 `win.shape.apply` / `win.shape.fail`）。页面几何与浏览器完全一致，滚动交还页面自己。
+
+## v5.4.2 (2026-12-05)
+
+### 修复
+- **YouTube 首页无限滚动不加载**（5.4.1 遗留唯一未过项）。A/B 实测（CDP 注入同一窗口）：
+  停掉客户端给第三方应用窗的「让位壳」（`html{overflow:hidden}` +
+  `body{transform;height:calc(100vh-34px);overflow-y:auto}`）并复位 inline 后，
+  同样的滚轮事件下 `items 31 → 127`、`scrollHeight 3958 → 13431` —— 无限滚动本身是好的，
+  坏在滚动被 body 截走、YouTube 监听的是 window 滚动。
+  - `titlebar-inject.js`：`youtube.com` 的应用窗不再挂让位 CSS，并把 html/body 的
+    inline 复位（日志 `titlebar.youtube-shell-off`）。
+  - `main.js __ytLayoutFix`：去掉对 html/body 的滚动/高度改写，只把
+    `--ytd-masthead-height` / `#masthead-container{top}` / `#page-manager{margin-top}` 让开 34px 标题栏。
+
+## v5.4.1 (2026-12-05)
+
+按《CLIENT-HANDOFF》第 9、10 节修 YouTube 直连窗（顺序 10.6）：
+
+### 修复
+- **10.2 / 10.3 布局**：YouTube 页原来吃的是给第三方页的「body 当滚动容器」那套 CSS
+  （`html{overflow:hidden}` + `body{height:calc(100vh-34px); overflow-y:auto}`），
+  而 YouTube 的无限滚动监听 `window` 滚动、顶栏 `#masthead-container` 是 `position:fixed`。
+  结果首页只出 3 条推荐、顶栏被 34px 自绘标题栏压住。现在直连窗单独复位：
+  `html` 交还 `overflow-y:auto`、`body` 去掉固定高度/transform，并把
+  `--ytd-masthead-height` 与 `#masthead-container` 一起下移一个标题栏高度（`__ytLayoutFix`，
+  `dom-ready` 注入 + 1.2s/3s 各补一次，幂等）。
+- **10.1 登录态入口**：直连后不再经过 NAS 外壳，外壳里的「插头」按钮消失 →
+  自绘标题栏在 youtube.com 页面多一个「导入登录态」按钮（`#fnos-tb-yt-login`），
+  选本机 `cookies.txt` → `ipcMain.handle('yt:import-cookies')` 解析写入 session → 自动刷新，并弹一条轻提示。
+- **§9 登录态持久化**：`session.cookies` 的 youtube/google 域 cookie 落盘到
+  `userData/yt-cookies.json`（`cookies.on('changed')` 打脏标记、20s 冲一次、退出再存一次）；
+  开窗顺序改为「本地快照 → 写回 webview → loadURL」，本地为空才回落 NAS `/api/cookies/export`。
+  这样 `__Secure-*PSIDTS` 的滚动轮换就能在本机自动续期，NAS 那份只当冷备份（不回写）。
+
+## v5.4.0 (2026-12-05)
+
+### 新增
+- **飞牛版 YouTube 改为窗口顶层直连 `https://www.youtube.com/`**（按《CLIENT-HANDOFF》第 3/4 节）：
+  - NAS 出口实测在 53 KB/s ~ 8.2 MB/s 之间抖（720p 要 1.5~3 MB/s），拿来看视频必然卡；客户端本机直连不抖。
+  - 打开窗口前先从 `…/app/youtube/api/cookies/export` 拉 `cookies.txt`，逐条 `session.cookies.set()` 注入（支持 `#HttpOnly_` 前缀、`expirationDate`），注入完成再重载一次让页面带上登录态；只读不写回 NAS。
+  - 该窗口的 UA 强制 `Chrome/131`（含 `Electron`/`wv` 标识会被 Google 判成不安全浏览器），`disable-blink-features=AutomationControlled` 启动参数此前已有。
+  - 拉不到 cookie 时仍回落原来那条路径（不阻断打开）。
+
+## v5.3.52 (2026-12-05)
+
+### 修复
+- **飞牛版 YouTube 快捷方式停在「正在连接 YouTube…」**：应用 1.1.6 的 `style.css` 只有 `.veil{display:flex}`，缺 `.veil[hidden]{display:none}`，`hideVeil()` 设了 `hidden` 也盖不住遮罩（`hidden` 属性被 ID/类选择器的 `display:flex` 覆盖）。客户端对该应用窗口注入 `.veil[hidden]{display:none!important}`，内容正常显示。
+
+## v5.3.51 (2026-12-05)
+
+### 修复
+- **YouTube（等 FPK 应用）快捷方式仍然黑屏**：5.3.50 只在 `launch.entry-final` 处换了服务端口，但窗口实际加载的地址来自 `resolve.v2` 的记忆（memo）分支，又退回网关前缀 `/app/<name>/`，iframe 资源还是被二次前缀、全部 404。
+- 现在在 `popout.load` 这个真正的收口点再做一次替换：地址形如 `<nas>/app/<name>/` 且应用清单里该应用有独立服务端口时，直接加载 `http://<host>:<servicePort>/`（日志 `popout.svc-port`）。微信/微信平板仍排除。
+
+## v5.3.50 (2026-12-05)
+
+### 修复
+- **YouTube 等 FPK 应用快捷方式黑屏**：这类应用的 `shortcut-urls.json` 里地址是模板串 `http://<host>:${wizard_port}/`（应用清单把 port 返回成空串）。5.3.49 把它展开成飞牛网关地址 `/app/<name>/`，但 FPK 反代在网关前缀下改写**不幂等**，iframe 内资源被二次前缀（`/app/youtube/p/www.youtube.com/app/youtube/p/www.youtube.com/...`）全部 404，页面黑屏。
+- 现在优先使用应用清单里记录的真实服务端口（`apps-manifest.json` 的 `url`，如 youtube → `:34530`），与「程序内打开」路径一致；微信/微信平板例外（服务端口是 noVNC 6080/6083，客户端另有 6082 映射）。
+
+## v5.3.49（2026-12-05）
+
+- 修复：部分第三方 FPK（如飞牛版 YouTube 1.1.5）的应用地址在应用清单里带未展开的占位符 `http://<host>:${wizard_port}/`，快捷方式把它原样落盘，双击后窗口加载非法地址（表现为「打开的不是飞牛版页面 / 白屏」）。
+  - 新增 `__expandAppUrlPlaceholders()`：带 `${…}` 的地址统一展开——路径为根时改走飞牛网关前缀 `/app/<appName>/`（对外永远有效），路径非根时拼到当前 NAS 地址上。
+  - 创建快捷方式时对最终 `launchUrl` 展开；读取 `shortcut-urls.json` 时对历史脏数据自动修正并回写（`launch.url.placeholder-fixed`）；含占位符的条目不参与命中。
+
+## v5.3.48（2026-12-05）
+
+- 新增：应用窗「真正退出」的入口（v5.3.45 之后 × 只会隐藏到托盘，用户反馈不知道怎么彻底关掉）。
+  - **Shift + 点 ×** = 直接关闭该应用窗口（普通点 × 仍是隐藏到托盘）。
+  - 托盘右键 →「已隐藏的应用（N）」→ 每个应用改为子菜单：「显示窗口」/「关闭应用（真正退出）」。
+  - 托盘右键新增「关闭全部隐藏的应用（N）」。
+  - 偏好设置里该开关的说明补上上述两种退出方式。
+
+## v5.3.47（2026-12-05）
+
+- 修复：YouTube / Google 登录页这类开启 **Trusted Types**（`require-trusted-types-for 'script'`）的站点，注入标题栏时 `innerHTML` 赋值抛 `This document requires 'TrustedHTML' assignment`，`build()` 在「☰ 图标」处中断 → 窗口没有标题栏、四角变直角、无法拖动。
+  - `titlebar-inject.js` 新增 `__setHTML()`（Trusted Types 策略 → DOMParser 造节点 → 裸 innerHTML 三级回落）与 `__emptyEl()`（改用 removeChild，避免空串赋值同样被拒），并替换标题栏图标、按钮 svg、账号面板、账号列表项等全部 `innerHTML` 写入点。
+
+## v5.3.46（2026-12-05）
+
+- 修复：第三方站点（YouTube、Google 登录页等纯 SPA）把注入的标题栏连窗口圆角 CSS 一起冲掉，表现为「快捷方式打开的应用没有标题栏、四角变直角、窗口无法拖动」。
+  - `titlebar-inject.js` 新增标题栏看门狗（1.5s 一次）：检测到 `#fnos-titlebar` 缺失就清残留热区并整件重建（内嵌窗走 `buildEmbed()`，其余走 `build()`），重建后圆角/皮肤/拖动热区一并恢复。
+  - 全屏态（`html[data-fnos-fs="1"]`）下不重建，避免全屏播放时被强插标题栏。
+
+## v5.3.44
+
+### 5.3.43 收紧过度：`app:ext:` 外部应用入口不再被清洗
+
+- 5.3.43 上线后日志显示 `app:ext:www.douyin.com`、`app:douyin`、`app:ext:192.168.100.1`（路由器）等**合法的外部应用入口**被 `cache.purge543` 删掉（why=external-host）。
+- 修正：`route:`/`anchor:`/`app:` 的守卫与清洗都跳过 `app:ext:` 键；内网判据放宽为 `10./192.168./172.16-31./100.64-127.` 全部视为自家网络。
+
+## v5.3.43
+
+### 修「快捷方式打开 DSH / YouTube 黑屏」（入口缓存被 Google 登录页污染）
+
+- **根因**：上一轮在客户端窗口里点开 `accounts.google.com` 做验证后，入口学习缓存把它当成应用入口记下：
+  `route:fn-deepseek-harness` / `route:youtube` 的值变成 `…/v3/signin/identifier?continue=https://www.youtube.com/…`，
+  下次双击快捷方式就按这个路径启动 → NAS 上 404 → 黑屏。
+- **修法**：新增 `__entryAppEntryOk(url, reqUrl)`——应用键（`route:`/`anchor:`/`app:`）的值必须是「同一个 NAS 上的应用入口」：
+  ① 路径命中 `/(vN/signin|signin|ServiceLogin|oauth2|accounts)` 一律拒（外部站点登录页）；
+  ② host 必须等于当前 origin、或等于发起请求的 host、或属内网地址、或 localhost，否则拒（external-host）。
+- 保存侧 `__entryCacheSave()` 拦截（日志 `entry.cache.save.skip why=external-login|external-host`）；
+  读取侧 `__entryCacheLoad()` 增加 v5.3.43 清洗（日志 `entry.cache.purge543`），历史污染条目自动删除。
+
+## v5.3.42
+
+### Google / YouTube 站点请求头与页面指纹对齐真 Chrome（用户要求「改请求头试试」）
+
+- **请求头**（`initSharedSession` 的 `onBeforeSendHeaders`）：命中的域名（`*.google.com`、`googleapis`、`gstatic`、`youtube.com`、`youtu.be`、`ytimg`、`googlevideo`、`ggpht`、`googleusercontent` 等）把 `User-Agent` 换成 `Chrome/131`，并把 Chromium 自动生成的 `Sec-CH-UA*` 全部重写成真 Chrome 的值（含 `Full-Version-List` / `Platform` / `Arch` / `Bitness` / `Platform-Version`），抹掉 `Electron` 品牌。
+- **页面世界**（新 `__gfixPage()`，挂 `web-contents-created` 的 `did-finish-load` / `did-navigate`，只对 Google 系域名生效）：覆盖 `navigator.userAgentData`（brands 为 Chromium/Not_A Brand/Google Chrome）、`navigator.userAgent`、`navigator.webdriver=false`。
+- 首次命中各打 3 条 `gfix.hdr` / `gfix.page.shim` 日志便于验证。
+- 说明：UA 字符串本来就是干净 Chrome，本次是补「客户端提示 + 页面指纹」这两块；能否让 Google 放行登录取决于它的服务端策略，无法保证。
+
+## v5.3.41
+
+### 电视直播：基地址探测失败不再把 5666 缓存 10 分钟
+
+- 现象：重启客户端后开直播，报 `HTTP 404 …（当前基地址 http://NAS:5666）`——基地址从一开始就是错的，重开窗口也没用。
+- 根因：`resolveIptvBaseAsync()` 探测失败时把 nasOrigin（5666，飞牛 Web 端口）写进 `g_cachedXteBase`，之后所有请求都拿它拼 `/m3u/*.m3u8` → 恒定 404，只能重启进程。
+- 改法：①兜底值不进缓存；②`probeXteBase()` 超时 2s→4s（启动高峰会误判）；③遇到 404 清掉发现缓存，下次自动重探（不必重启）。
+
+## v5.3.40
+
+### 主窗口「页面打不开」误报：白板判定不再抢在页面加载完之前
+
+- 现场日志：主窗 `preload.boot`（15:26:09.688）之后 **130 毫秒**就写了 `appwin.error-page kind:"blank"` —— 页面刚开始加载、SPA 还没挂载，白板检测（`__armMainHealth` 的 2500/7000ms 采样 + `len<30 && !hasApp`）就把正常页面替换成了错误页；14:52、15:13、15:26 各中一次。
+- 现在判定前先看加载状态：`webContents.isLoading()` 为真，或页面 `document.readyState !== 'complete'`，就 3 秒后重采样，不再直接判白板。
+
+## v5.3.39
+
+### 电视直播：频道列表复用探测结果（启动快一半以上）
+
+- 探测线路时本来就已经把该线路的频道列表拉回来了，`loadPlaylist()` 却又拉第二遍；FRP 冷启动下第二遍要几十秒，实测开机到列表出现 **55 秒**。
+- 现在探测结果进 120 秒缓存（按 `线路|base` 键），列表直接复用 → 实测启动探测 10 秒 + 列表立即可用，点频道 1 秒内出画面。
+
+## v5.3.38
+
+### 电视直播：FRP 超时放宽到 20 秒；探测不通过不再阻断播放
+
+- **FRP 冷启动实测 16 秒级**（3.36 给 12 秒仍不够）：现在 FRP 探测超时 20 秒，这次请求同时起到「预热线」作用，用户点频道时隧道已经热了。
+- **探测不再阻断**：三条线路全探测失败时，不再弹「无可用线路」把列表清空，而是按预排顺序挑第一条（异地 = FRP）先试播——列表能取到就说明 XTE 与令牌都正常，后续失败仍由 fatal 后的自动切线路兜底。
+
+## v5.3.37
+
+### 电视直播：线路探测改回串行 + 按 NAS 地址预排顺序
+
+- **并发探测有坑**：三条线路并发时，两条死线路的 `fetch` 挂着不返回，可用的 FRP 也会一起卡到超时（单测 FRP `ok:true, ms:432`；三条并发 `frp hard-timeout, ms:12401`）。
+- **改法**：改回**串行**探测，并按 NAS 地址预排顺序——NAS 本身是内网 IP（10./192.168./172.16-31.）才优先试内网，否则（Tailscale / FN ID / 公网）先试 **FRP**（异地实测 0.4 秒就返回），再 IPv6、最后内网。超时仍按线路区分（3s / 4s / 12s），结果缓存 5 分钟。
+
+## v5.3.36
+
+### 电视直播：线路探测按线路给超时（FRP 冷启动要 10 秒级）
+
+- 5.3.35 统一 3 秒超时太紧：FRP 是公网中转，首字节冷启动实测 10 秒上下，于是三条线全被判「不可用」，切线路直接失败（日志 `line probe (renderer) … frp ok:false`）。
+- 现在按线路给超时：内网 3s / IPv6 4s / **FRP 12s**，仍并行；探测结果照旧缓存 5 分钟。
+
+## v5.3.35
+
+### 电视直播：线路探测提速（并行 + 硬超时 + 缓存复用）
+
+- 5.3.34 的顺序探测里「内网」要等 10 秒上下才判超时，用户点频道时列表还是内网版本、必然先失败一次。
+- 现在三条线路**并行**探测、单条 3 秒超时并加 `Promise.race` 硬上限（底层 fetch 卡住也不会拖），启动时 3~4 秒内就定好线路；自动切线路时复用 5 分钟内的探测缓存（`force:false`），不再每次失败都重探三条。
+
+## v5.3.34
+
+### 电视直播：线路探测改用「页面自身实测」，异地机器不再选到内网线路
+
+- **根因**：`api.probeLines()` 在主进程跑，测的是 `<base>/m3u/<line>.m3u8` 能不能 200 —— XTE 是 NAS 本机服务，**内网线路的列表在 NAS 上永远能取到**，但列表里每条频道地址都指向 `192.168.x`（异地不可达）。于是「内网」被判为最优，点开就 21 秒超时；而自动切线路时 `isProbing` 又是 true，`runAutoProbe` 直接返回 null → 一直「保持当前线路」。
+- **改法**：①新增 `probeLineInRenderer()`——按 inner→ipv6→frp 顺序取该线路列表、再用页面自身 `fetch` 拉**首个频道清单**并校验 `#EXTM3U`，5 秒超时；由它决定最终线路；②`runAutoProbe()` 在 `isProbing` 时改为等待（最多 6 秒）而不是直接返回 null。
+- 实测（单位机，异地）：点 CCTV2 → `fatal network x1 (conn-level)` → 渲染进程探测判定 inner 不可达、frp 可用 → 自动切换并出画面。
+
+## v5.3.33
+
+### 电视直播：自动切线路时 `logPlay is not defined`
+
+- **现象**：5.3.32 里 `httpCode===0` 的致命网络错误会立刻去自动切线路，但 `autoSwitchLineOnNetworkFail()` 是模块级函数，调用的是 `playWithHls()` 内部的局部 `logPlay`，一进函数就抛 `Uncaught ReferenceError: logPlay is not defined`，切线路根本没跑。
+- **修法**：新增模块级 `logPlayTop()`（同语义：控制台 + `window.fnosLive.diagLog`，自动带当前频道/地址，用 `typeof` 兜住未初始化），把 `autoSwitchLineOnNetworkFail()` 里 5 处 `logPlay(` 全换掉。
+
+## v5.3.32
+
+### 电视直播：异地/换网时选到不可达线路会一直转圈，以及一处 JS 异常
+
+- **自动换线路提前**：致命网络错误的 `httpCode === 0`（连接层根本没通，例如「内网」线路里的 `192.168.x` 在异地根本不可达）时，**第一次失败就触发自动勘探并切换线路**；带 HTTP 状态码的仍沿用「连续 2 次再切」。原来要等两次 ×21 秒超时（40 秒+）才动，用户看到的就是「一直正在加载直播流」。
+- **修 `_onMetaReady` 的 ReferenceError**：`loadedmetadata` 兜底回调把 `v` 声明在 `try` 块里、块外又用 `v.removeEventListener`，每次元数据就绪都抛 `Uncaught ReferenceError: v is not defined`（实测控制台抓到）。改为块外持有元素引用。
+- 实测（单位机 5.3.32，默认线路=内网、异地不可达）：点 CCTV1 → `manifestLoadError` → 自动勘探命中 FRP → `已自动切换至 FRP 线路` → `first-frame 16605ms` 出画面。
+
+## v5.3.31
+
+### 适配 XTE 5.2.6+ 播放鉴权（电视直播又打不开了）
+
+- **现象**：XTE 升级后「电视直播」列表空白 / 提示拉取失败。原因不在客户端：XTE 因应用商店审核要求从 5.2.6 起默认开启访问鉴权，`/m3u/*`、`/play/*`、`/proxy/*` 不带令牌一律 **401**（实测 `curl` 裸地址 401、带 `?k=<token>` 200 且 522 条频道）。
+- **改动**：
+  1. 设置 → 直播与播放 新增「**XTE 访问令牌**」输入框（`#iptv-playtoken`），持久化到 `iptv.iptvPlayToken`；
+  2. 新增 `withPlayKey()`：拉列表（`/m3u/inner|ipv6|frp|all.m3u8`）与线路探测（`probeLineLatency`）统一追加 `?k=<token>`；列表里每条频道地址本就自带 `&k=`，播放链路原样透传给 mpv；
+  3. 把后台复制的**完整地址**（`…/m3u/inner.m3u8?k=xxx`）直接粘进「直播基地址」也能用——保存时自动抠出令牌、基地址只留 origin；
+  4. 错误码分流：401 → 明确提示去 XTE 后台「设置 → 播放地址鉴权」复制令牌；409 → 先在浏览器完成 XTE 管理员初始化；429 → 60 秒后再试；
+  5. 新增回环自检动作 `/diag action=iptvlist`（返回 base / 字节数 / 频道数 / 首条地址是否带 k），供排障用。
+- **兼容**：令牌为空时行为与旧版一致（不发 `?k=`），未开启鉴权的老 XTE 不受影响。
+
+## v5.3.30
+
+### 修复：下载卡在 0%（进度窗 0% · 0 KB/s，文件永远下不来）
+
+- **现象**：任何下载（网页文件、飞牛「备份和还原 → 备份系统配置」导出的 .bin）保存框选好路径后，进度窗停在 `0% · 0 KB/s · 0.00 MB`，文件不落地。两个不同来源（Python SimpleHTTP 的 8899、飞牛设置页的导出接口）复现一致。
+- **根因**：`installDownloadTracker()` 在 `will-download` 里先 `item.setSavePath(tmp)` 再 **`item.pause()`**，等用户在我们自己的保存框里选完路径后再 `item.resume()`。Electron 44 下「下载还没开始收数据就 pause、隔一段时间再 resume」会让传输永久停在 0 字节（同一代码路径下两个服务器都卡死，与服务器无关）。
+- **改动**：
+  1. `will-download` 里**不再 pause**：让它自己往 `%TEMP%` 的 `.part` 写，用户选完路径后把 `.part` 改名/拷贝到目标位置；用户在保存框取消才 `item.cancel()` 并删 `.part`。
+  2. `handleUserSaveDialog()` 增加状态判断：用户选路径期间下载可能已经完成（`state==='completed'`）→ 直接把 `.part` 落盘并 `showItemInFolder`，不再等一个永远不会再来的 `done` 事件；已取消/中断则清理临时文件（日志 `download.done-before-dialog` / `download.dead-before-dialog`）。
+  3. 进度窗加停滞看门狗：8s / 16s 仍是 0 字节且 `progressing` 就再 `resume()` 一次并记 `download.stall-resume`，便于下次定位。
+  4. 新增 `download.start` 日志（文件名/总字节/URL），以后排查下载问题不用猜。
+
+## v5.3.29
+
+### 修复：复用已开的应用窗时没有把地址回正（「打开 DSH 显示飞牛主页面」的最后一层）
+
+- **根因**：`__healReuseWin24()`（同应用窗复用时的「救活」逻辑）只做 `invalidate()` + 截屏判黑 + 黑屏才 reload。若该窗在**会话失效期间**被带到过桌面根 `http://<nas>:5666/`，之后每次点图标都只是 `show()+focus()` 这个停在主页的旧窗，永远不会再导航回应用地址 —— 用户看到的就是「打开 DSH 跳到飞牛主页面」。
+- **改动**：`__healReuseWin24(w, tag, wantUrl)` 增加入参 wantUrl；复用前若当前地址是**根路径或 /login**、而目标地址是同 host 上更深的路径，则回正一次（`reuse.heal-nav`，`w.__fnReuseNavTried` 保证只试一次）。调用点 `open.reuse-popout` 传入已解析好的 `target`。
+- 与前两版的关系：5.3.26 修的是「归位目标为空 → 搬到桌面」，5.3.27 修的是「入口缓存把桌面根记成应用入口」，5.3.28 是加载后兜底回正；本条修的是**存量窗口**停在主页后复用不再导航。
+
+## v5.3.28
+
+### 修复：应用窗被「飞牛主页面」顶掉时的兜底回正
+
+- **现象**：打开 DSH 时 `appwin.load.done` 的 `url` 变成 `http://<nas>:5666/`（桌面根），窗口显示主页面；而同一会话里用 CDP 直接导航 `/app/fn-deepseek-harness` 是正常的（curl 带 cookie 也是 200 + 65,587 字节）——说明不是会话问题，是客户端启动链路把窗口落到了根路径。
+- **改动**（`main.js`）：应用窗（创建时已记 `win.__fnAppUrl`）在 `did-finish-load` 时检查——若当前是**根路径**而同 host 的原应用地址是更深的路径，则回正一次（`appwin.rootfix`，`win.__fnRootFixTried` 保证只试一次，避免和页面自身跳转打架）。
+- 影响：无论哪条兜底把窗口带到主页面，都会被拉回原本要打开的应用。
+
+## v5.3.27
+
+### 修复：「打开 DSH 跳到飞牛主页面」的真根因 —— 入口缓存把桌面根学成了应用入口
+
+- **真根因**（真机数据）：`%APPDATA%\fnos-client\entry-cache.json` 里有
+  `"route:fn-deepseek-harness": {"url":"http://<nas>:5666/", "hits":62, "port":"5666", "path":"/"}`。
+  会话失效那段时间，DSH 请求被 302 到 `/login` → 最终停在桌面根，入口缓存把它当成「DSH 的正确入口」记了下来；此后每次双击快捷方式，创窗前就先把 `/app/fn-deepseek-harness` 换成桌面根，于是永远落主页面（日志 `appwin.url.mismatch`）。
+  同一份缓存里还有 5.3.21 之前的旧污染：`anchor:fn-deepseek-harness` → `https://<nas>:5667/app/trim-openclaw/chat/main/app/fn-deepseek-harness`。
+- **改动**（`main.js`，入口缓存两侧都加闸）：
+  - **写入侧**：`route:` / `anchor:` / `app:` 这类「应用键」不再接受 **桌面根 / 登录页 / 含两次 `/app/` 的拼接路径** 作为值（`entry.cache.save.skip`，`why=generic-page|double-app`）；
+  - **读取侧**：`__entryCacheLoad()` 新增 v5.3.27 清洗（`entry.cache.purge527`），把已存在的这类污染条目直接删掉；
+  - 判定「桌面根」时限定在 NAS 的 web 端口上（5666），避免误伤 FNTB 这类「独立端口 + 根路径」的正常应用（18080）。
+- 影响：快捷方式 / 程序内打开应用不再被历史污染带到主页面。
+
+## v5.3.26
+
+### 修复：登录归位把应用窗搬去了飞牛主页面（「打开 DSH 跳到主页面」）
+
+- **现象**：5.3.25 上线后打开 DSH，窗口会落到 `http://<nas>:5666/`（飞牛主页面），并伴随日志 `appwin.url.mismatch`。
+- **根因**：`__sessLoginRecover()` 的归位目标取自 `win.__fnAppUrl`，而该字段只在 `__appLoadTarget()` 里写；应用窗若先被重定向到 `/login`，这条记录就是空的 → 归位时回落到 `${origin}/`，把应用窗搬去了桌面。日志实证：
+  `08:52:21 appwin.load.done url=…/login` → `08:52:21 appwin.login-recover {"winId":4,"to":"http://…:5666/"}` → `08:52:22 appwin.load.done url=http://…:5666/` + `appwin.url.mismatch`。
+- **改动**（`main.js`）：
+  - 应用窗**创建时**（`new BrowserWindow(...)` 之后）就记 `win.__fnAppUrl = url`，不再依赖后续加载路径；
+  - `__sessLoginRecover()` 里，没有 `__fnAppUrl` 的非主窗**直接跳过**，绝不把应用窗搬去桌面。
+- 影响：登录后应用窗回到「它本来要打开的那个应用」，主窗才回桌面。
+
+## v5.3.25
+
+### 修复：登录归位只在「真的登录成功」时触发一次
+
+- 5.3.24 的 `__sessLoginRecover()` 只要发现 `osrt` 存在就把登录页窗口搬回应用地址；若 `osrt` 是过期/伪造的，服务端会再 302 回登录页，窗口就会在「登录页 ↔ 应用」之间来回跳。
+- 改为**边沿触发**：模块级 `__sessOsrtPrev` 记录上一轮的 `osrt` 有无，只有 `false → true` 这一次才做归位，之后不再重复。
+
+## v5.3.24
+
+### 新增：登录完成后自动把窗口带回原处
+
+- **痛点**：会话失效后（或被人工清 cookie 后）主窗与各应用窗都停在 `/login`。用户在其中一个窗口登录成功后，**其它窗口仍卡在登录页**，应用窗也不会自己回到应用，只能一个个关掉重开。
+- **改动**（`main.js`）：新增 `__sessLoginRecover()` —— 只要存在停在 `/login` 或 `/v/login` 的窗口，就每 3s 检查一次 `osrt` cookie；一旦登录成功，把每个仍在登录页的窗口 `loadURL` 回自己的位置：应用窗回 `win.__fnAppUrl`（该窗原来要打开的应用地址），主窗回 `${origin}/`；日志 `appwin.login-recover`。`browser-window-created` 与 `__appLoadTarget()` 两处启动该轮询，全局只起一个定时器。
+- 影响：登录一次，所有窗口自动归位；配合 5.3.22/5.3.23 的 `invalid token` 自愈形成完整闭环。
+
+## v5.3.23
+
+### 改进：会话失效提示卡带「重新登录 / 重试」按钮，登录后自动回到应用
+
+- **背景**：5.3.22 的自愈只能做到 best-effort —— 实测把 cookie 清掉后，访问 `<origin>/v`、`/v/login`、`/` 都不会自动重建 `osrt`（fnOS 前端没有「用 `fnos-Secret` 免密重登」这条路，客户端的「记住登录」只是把 session cookie 改写成长期持久）。所以真正的会话失效必须人工重新登录。
+- **改动**（`main.js`）：
+  - 提示卡改为带按钮的卡片：**「重新登录 NAS」**（同窗跳 `<origin>/v/login`）与**「重试」**（`location.reload()`）；
+  - 自动续期等待由 20s 缩短到 **8s**（`16 × 500ms`），冷却 20s→8s，最多 2 次，然后直接给按钮卡片；
+  - 新增 `__sessHealWatch()`：卡片出现后每 3s 探一次 `osrt`（最长 10 分钟），一旦用户登录成功就自动 `loadURL(appUrl)` 回到原来的应用，日志 `appwin.sess-watch.recover`；
+  - 窗口关闭时清理定时器，避免泄漏。
+- 影响：会话失效不再是「只有一行 invalid token」，用户能直接点按钮登录，登录完窗口自己回到应用。
+
+## v5.3.22
+
+### 修复：NAS 登录态失效后应用窗只剩「invalid token」（自愈 + 明确提示）
+
+- **现象**：客户端跑久了以后，从快捷方式/程序内打开应用（DSH、OpenClaw、文件管理…全部），窗口里只有一行 `invalid token`，只能重启客户端。2026-11-28 单位机 DSH 实锤。
+- **根因**：fnOS 的 5666 对 `/app/*` 在会话无效时返回 **HTTP 200 + 纯文本 `invalid token`（13 字节）**（实测：带 `osrt/ost` cookie → 65,587 字节正常 SPA；不带 → 13 字节）。应用窗是独立 BrowserWindow 直接加载应用地址，fnOS 前端那套「用 localStorage 里的 `fnos-Secret` 自动重登」的引导不会在这里跑，于是窗口就一直停在这行字上。
+- **改动**（`main.js`）：
+  - `__appLoadTarget()` 里给每个应用窗挂一次 `did-finish-load` 探测：`document.body.innerText` 归一化后等于 `invalid token`（≤40 字）即判为会话失效；
+  - `__sessHealRun()`：在同 partition 起一个隐藏窗加载 `<origin>/v`，让 fnOS 前端用 keep-login 票据重新登录，轮询 `osrt` cookie 变化（最多 12s），拿到新 cookie 后 reload 本窗；
+  - 单飞 + 20s 冷却 + 最多 3 次；失败时在窗内画一张提示卡「NAS 登录已失效 / 请重新登录」，不再干放着几个字；
+  - 日志：`appwin.sess-heal.detect|start|ok|fail`。
+- 已知边界：如果 NAS 侧把票据也一起作废（例如别处改了密码），自动重登会失败并落到提示卡，需要人工重新登录。
+
+## 5.3.21
+
+### 修复：一条路径级 URL 重写规则会劫持同一 NAS 上的其它应用
+
+- **现象**（用户反馈）：把 `http://<nas>:5666/app/trim-openclaw/chat/main` 配成 `https://<nas>:5667/app/trim-openclaw/chat/main` 后 —— OpenClaw 正常、能上传附件；但 **DSH 上传附件失败**、**桌面快捷方式打开 DSH 会变成 OpenClaw**、**程序内点 DSH 打不开**。
+- **根因**：`rewriteUrl()` 里 5)/6) 两条「端口映射」兜底是为 Docker「外网IP+内网端口」写的，会把 `match` 拆成 host+port 再比较。`match` 一旦自带路径，这两条就会命中**同一 host:port 上的所有请求**，并把路径拼到 `replace`（含自身路径）后面：
+  `http://nas:5666/app/fn-deepseek-harness` → `https://nas:5667/app/trim-openclaw/chat/main/app/fn-deepseek-harness`（于是页面真的变成了 OpenClaw），同理所有 5666 上的应用都被带到 5667（页面自身又把登录跳转写成 `https://host:5666/login` → 上传/加载失败）。
+- **修复**：
+  - `match` 是**带路径的完整 URL** 时，只保留「前缀替换」语义，跳过 5)/6) 兜底；
+  - 5)/6) 兜底改为只替换 `origin`（用 `replace` 的 origin），不再把 `replace` 里的路径拼到别的应用上；
+  - 单元自测：DSH / 文件管理 原样通过、OpenClaw 自身仍重写到 `https://…:5667/…`、「`192.168.31.101:3000` → `http://121.40.186.165:10301`」这类无路径端口映射仍生效。
+
+## 5.3.20（2026-11-28）
+回应「咱的客户端不支持 HTTPS 吗」（用户附两张截图：一条把 `http://…:5666/app/tri…` 改写成 `https://…:5666/app/t…` 的重写规则，以及由此变成 `ERR_TOO_MANY_REDIRECTS` 的 OpenClaw 窗）。
+
+- **结论先说**：客户端**支持** HTTPS（`certificate-error` 对 10./172.16-31./192.168./100.64-127. 等内网段的自签证书一律放行）；这次是**规则写错了端口**——飞牛的 5666 是明文 HTTP 端口，TLS 在 **5667**（实测 `openssl s_client :5666` 回 `wrong version number`，`:5667` 正常 200）。把地址改成 `https://<同一台>:5666` 必然打不通，浏览器/服务端来回跳 → `-310 ERR_TOO_MANY_REDIRECTS`。
+- **重写规则输入框加宽（两行卡片）**：原来一行塞「匹配 + → + 替换 + 删除」四列，两个 URL 输入框各占不到一半宽度，长地址一律被裁掉、看不到也核对不了。现在一张规则卡两行：第一行「匹配」、第二行「→ 替换 + 删除」，输入框占满整行，等宽字体，`title` 随输入同步（鼠标悬停看完整地址）。
+- **保存时拦住「同端口换协议」**：`match` 与 `replace` 主机相同、端口相同但协议不同（http↔https）时直接报错并给出改法——一个 TCP 端口不可能同时讲明文和 TLS；提示改成 `https://<host>:5667/` 或外网域名。
+- **重写加两道回环闸**（`__rwGuard`）：① 同一个 URL 15s 内被重写重定向超过 4 次 → 放弃重写（让服务端自然报错，不再无限跳）；② 单个窗口 5s 内重写超过 40 次（URL 一路增长那种循环也算）→ 熔断 10s。命中都写 `rewrite.loop-stop` / `rewrite.burst` 日志。任何规则写错都不会再把窗口拖进死循环。
+
+## 5.3.19（2026-11-28）
+- **修「飞牛应用 OpenClaw 内容区被标题栏压住、下部被裁切」**（用户工单，附截图）：
+  - 根因两层，都在「应用窗按标题栏让位」这条链路上：OpenClaw 用自定义元素（`openclaw-app` / `openclaw-app-shell`）+ 样式表里的 `height:100vh` 撑根容器，既不是 Tailwind 的 `.h-screen/.h-dvh`，也没有 inline style、class 名里也没有 `100vh` 字样 → 现有那几条 `[class*="100vh"]` / `[style*="100vh"]` 的 `max-height` 兜底一条都没命中，根容器仍是整窗高（813）而 body 已按标题栏让位改成 779：
+    1. 底部 34px 溢出被裁 → **下部被裁切**；
+    2. body 又是 `overflow-y:auto`，浏览器为了把获得焦点的输入框露出来会把 body 整个滚 34px → 整片内容上移，第一行（工作区/面包屑）钻进标题栏底下 → **顶部被压住**（实测 `body.scrollTop=34`、`OPENCLAW-APP` 的 rect `top=0`）。
+  - 修法：应用窗新增 `__clampViewportRoots()` —— 扫 body 后代里「高度正好等于整窗高（±4px）」的容器（正是各家的 `100vh` 根容器，普通长列表/文档流的元素高度不等于整窗高，不会被误伤），统一 `max-height:calc(100vh - barH)` + `min-height:0`，收口后把被浏览器滚走的 `body.scrollTop` 复位为 0。挂载点：加载后立即 + 300/1200/2600ms 三次补扫（SPA 首帧后重排）+ `resize` + `visibilitychange`，与既有的 `__scanFixedTop` 合并成一次扫描。
+  - 实测（CDP，单位机真机，窗口 1149×706 / 标题栏 34）：改前 `OPENCLAW-APP` 的 rect `top=0`、`openclaw-app` 高 779 而 `openclaw-app-shell` 高 813（整窗高）、`body.scrollTop=34`、`bodyScroll=813/779`；改后 `bodyTop=34`、`body.scrollTop=0`、`bodyScroll=672/672`、`appH=shellH=672`、视口外元素 0 个、输入框 `607..643` 与底部工具条 `653..706` 完整可见。
+  - 同批顺带修一处（同一根因的副作用）：a11y 跳转链接（`A.shell-skip-link`，`position:fixed; top:-18px`，本该永远藏在视口外）被 body 下移 34px 顶进视口，露出半截文字压在标题栏下沿。`__compFixedTop` 增补「computed top < 0 且现在真的露出来了」分支，反向抬一个标题栏高度把它推回去。
+
+## 5.3.18（2026-11-27）
+- **启动台图标与桌面图标统一大小**（用户工单：「pc客户端启动台图标要和主页面图标大小一样大小，调整视图大小时，同步调整，参考平板端的实现办法」）：
+  - 现状实测：桌面上图标是 `size-[52px]`，被 `--ui-scale:0.8` 缩成 **42px**；启动台走的是另一套 class（卡片 `h-[156px] w-[172px]`、图标行 `h-20`、图标盒 `size-[80px] p-[15%]`，内容 **56px**），一条缩放规则都没命中 → 同一屏里启动台图标比桌面大 1.33 倍。
+  - 修法（与平板端 `IconScale` 同一思路：主页面与启动台共用同一个系数变量）：把启动台整条链挂到 `--ui-scale` 上 —— 卡片 `172×156`、图标行 `80`、文字 `16/24`、网格列宽 `repeat(auto-fill,172px)` 全部 `×var(--ui-scale)`；图标盒按 `80×0.7=56` 折算成 `74.2857px`，使「内容」正好等于桌面的 `52×系数`，两边像素级同大。
+  - 实测（CDP，真机）：`--ui-scale=1.0` → 桌面 52 / 启动台 52；`0.8` → 42 / 42；`0.65` → 34 / 34。视图缩放（菜单/Ctrl+滚轮）与任何系数变化都会让两边等比同步变化。
+
+## 5.3.17（2026-11-27）
+按《HANDOFF-fnos-client-skin.md》（皮肤链路交接文档，P0→P3）修复标题栏皮肤，全部改动只影响皮肤/磨砂这条链路：
+
+- **P0 磨砂层压住皮肤**（用户症状「选了磨砂以后皮肤切不出来，要来回切几次」）：磨砂层 `#fnos-tb-frost-clip`（`z-index:0`）和皮肤图层 `#fnos-tb-bg`（`z-index:-2`）是兄弟节点，磨砂层留着就永远盖住皮肤。现在 ① 皮肤接管标题栏背景时 `applyStyle()` 显式 `__dropFrostLayer(bar)`；② 新增 `__skinTakesBarBg()` 守卫，`__ensureFrostLayer()` 在皮肤有底图时直接拒绝创建。
+- **P1-1 条带素材被当方图降级**：`__tbBgFit()` 的 `extreme` 判定原来只看 `zoom>1.6`，浏览器猜不到内在尺寸的 SVG 条带（按 300×150 算，zoom=18.8）会被误判成「方图塞长条」→ 缩成标题栏中线一小截。现在补一条 `(iw/ih) < 4`：素材本身宽高比 ≥4:1 的条带永不降级；2048×2048 方图仍照旧降级（v5.1.4 工单 10 不回归）。同时 image/gif 分支改为 `bg.fit || bg.size` 都认（皮肤包规范里字段叫 `background.size`），`backgroundSize` 也跟随。
+- **P1-2 兜底图文件名不再写死**：新增 `__skinPosterName()` 读 `manifest.background.poster`（只允许同目录文件名，禁子目录/路径穿越），15 处 `bg_alpha.webp` 字面量改为调用它；老皮肤包（manifest 无 `poster`）行为完全不变。`__loadSkinAsset` 的「静态图不走缓存」正则也改为按兜底图通用命名（`bg_alpha*` / `bg-poster*` / `poster*`）。
+- **P2-2 隐藏窗口不再解动画 WebP**：`image/gif` 分支补可见性门控 —— 最小化/后台窗口只铺兜底底色（`rgba(12,16,30,.94)`），窗口可见后由 `__skinResumeVideo('visibility'|'focus')` 清签名触发整轮重建。一次换肤不再让几十个窗口同时读 700~900KB 的动画 WebP。
+- **P3 设置页三处健壮性**：① `settings:list-skins` 读 `manifest.json` 先剥 UTF-8 BOM（带 BOM 的包原来会从列表里彻底消失）；② `settings:install-skin` 文件选择框同时认 `.zip` 与 `.fskin`；③ 皮肤缩略图兼容 `preview.webp` / `preview.jpg`（不再只认 `preview.png`）。
+- 未改动：`manifest`/`titlebar` 契约、兜底色、牛角 `shape` 逻辑、`theme.css`（客户端始终未引用，是否保留待产品定）。
+
+## 5.3.16（2026-11-27）
+- **修「把文件从资源管理器拖进微信窗口没反应」**：Windows 上**逐像素透明（分层）窗口收不到 OLE 拖放**——实测从资源管理器往微信窗拖文件时，页面 DOM 完全收不到 `dragenter/dragover/drop`（日志零事件），而用 CDP 合成同样事件时整条链路（preload 捕获 → IPC → 上传 → 触发发送）完全正常。
+- 修法：**仅对微信窗**关闭 `transparent`（判定 = 端口 6080~6090，或 appId/窗口名含 `wechat`/`微信`），底色给实色 `#0b0d12`；其它应用窗、设置窗、捐赠窗的透明行为一律不变。
+- 影响面：只有微信（飞牛版）窗受影响（不再透出桌面壁纸，换来了原生拖放）；标题栏注入逻辑无需改动（`/appview` 之外仍走自绘栏）。
+
+## 5.3.15（2026-11-22）
+- **微信（飞牛版）本机对接**（按《微信对接文档》v1.8.0 落地，新增 `wechat-bridge.js`）：打开「微信」应用窗后自动在后台盯 P+2 接口（默认 6082，端口自动嗅探 6082~6102），实现：
+  - ① 远端双击/另存为的文件 → 自动下载到 `下载/微信助手/<原名>`（重名自动加 `(1)`）→ 用系统默认程序打开；
+  - ② 剪贴板图片双向：本机截图（或复制图片）自动推进微信，微信里复制的图片自动写回本机剪贴板；
+  - ③ 微信工具栏点「发送文件」→ 弹**本机**文件选择框 → 上传 → 触发发送（同时充当在线心跳，普通浏览器不受影响）；
+  - ④ **把文件拖进微信窗口 = 直接发出去**（微信窗专用 preload 捕获 drop → 取本机路径 → 上传 → 触发发送）；
+  - ⑤ 工具菜单新增「💬 发送文件到微信…」「🪟 恢复微信窗口」「📂 打开『微信助手』文件目录」。
+- 剪贴板适配 Electron 44 的新异步剪贴板 API（`clipboard.read()/write()` + `ClipboardItem`，旧版 `readImage/writeImage` 已被移除），并用「像素指纹」抑制两侧来回弹的回环。
+- 同时修「微信 FPK 端口是 `${wizard_port}` 占位符、地址非法打不开」：程序内/快捷方式打开微信统一落到 `http://<host>:6080/`（日志 `appwin.wechat.direct`）。
+- 兜底：容器没起/接口不通时所有请求都会超时返回，不影响客户端其它功能；`settings.json` 可用 `wechatAssist:false` 关掉对接、`wechatPort`/`wechatApiPort` 覆盖端口。
+
+## 5.3.14（2026-11-21）
+- 抖音：**程序内（飞牛桌面点图标）也直接开真抖音窗口**。之前只修了快捷方式路径；程序内打开时窗口 appId 变成 `ext:www.douyin.com`、URL 被塌成 NAS 根 + `?recommend=1`，现在把「appId/窗口名含 douyin」也认成抖音并保留原查询串改写为 `https://www.douyin.com/?…`。
+
+## 5.3.13（2026-11-21）
+- **抖音：点图标直接打开真抖音窗口**（用户定稿）。抖音 FPK 自带「客户端不让脚本自动开窗口」的引导页，现在 popout 漏斗把它确定性映射到 `https://www.douyin.com/`，跳过引导页，一次点击即进入（登录/播放正常）。
+
+## 5.3.12（2026-11-21）
+- **抖音跳飞牛主页面（根治）**：`__rebindToCurrentOrigin()` 以前把任意 URL 的 path+query 挂到当前 NAS origin，于是 `https://www.douyin.com/?recommend=1` 被改写成 `http://<nas>:5666/?recommend=1`（正好是飞牛主页面）。现在只有源 host 等于本机 NAS host（或已登记账号 host）才重绑，第三方站点一律原样保留。
+
+## 5.3.11（2026-11-21）
+- 抖音「跳飞牛主页面」修复加强：SPA 打开第三方 FPK 时会把 `host:port` 塌成 NAS origin 并保留查询串（实测得到 `http://<nas>:5666/?recommend=1`）。现在把「NAS 根 + 查询串」也识别为该 FPK 的入口，按 FPK 的 `port` 还原成 `http://<nas>:<port>/<原 path+query>`，不再落回主页面。
+
+## 5.3.10（2026-11-21）
+- 诊断版：给应用窗加 `appnav.start / appnav.will-navigate / appnav.will-redirect` 三条日志（只记录不改行为），用于定位「抖音打开后被改写成飞牛主页面」的具体改写点。
+
+## 5.3.9（2026-11-21）
+- 修复「第三方 FPK 应用（如抖音）在客户端里点开跳到飞牛主页面」：新增通用改写规则——FPK 清单里 `path === "/"` 且带独立 `port` 的应用，`/appview?anchor=<name>` 与「桌面根」统一改写为 `http://<host>:<port>/`（与 FNTB 图标管理器同源问题，这次做成通用规则），日志 `appwin.standalone39`。
+- 背景：抖音 FPK 的真实入口是 `http://<nas>:34520/`，走 SPA 的 `/appview?anchor=douyin` 会渲染失败并回落桌面根。
+
 ## 5.3.8
 
 - 新增「桌面应用清单同步」：客户端在飞牛桌面加载完成后，自动把桌面上**真实渲染出来的**应用

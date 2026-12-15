@@ -3325,8 +3325,11 @@ module.exports = function injectTitleBar(ctx) {
           // （顶部菜单/头像/窗口按钮重叠）。把它按 --fnos-bar-h 下推，底部仍贴 0；
           // 内联 inset:0 被 !important 的 top 覆盖，高度自然变成 100vh - 标题栏。
           'html>body [data-now-playing-shell]{top:var(--fnos-bar-h, 34px) !important;}',
-          // v4.0.83（用户要求）：播放条整体缩到 80%，底边对齐、水平居中
-          '.music-player-glass{transform:scale(.8) !important;transform-origin:bottom center !important;}',
+          // v5.4.48（用户工单：底部控制栏进度条拖不动；用户要求改回默认比例大小）：
+          // v4.0.83 的 `.music-player-glass{transform:scale(.8)}` 已撤回 → 播放条恢复 576×72 原尺寸。
+          // 根因：缩放后播放条根容器 getBoundingClientRect().height = 72*0.8 = 57.6，
+          // 而「悬停展开进度条」的判定是 localY ∈ [59,72]（expanded 时 [40,72]）→ 永远够不到 59，
+          // isProgressHovered 恒 false → 进度 input pointer-events:none，进度条不可悬停不可拖拽。
           // v4.0.86（用户要求）：保留应用窗 20px 圆角，只把音乐页自带 body 背景去掉（透明），
           // 圆角处露出的是窗口自身的深色底（v4.0.84 已设 #14121b），因此不会再有灰边/壁纸。
           // v4.0.89（用户要求：音乐窗四角都要圆）：用户「窗口四角」选的是**大半圆角**，

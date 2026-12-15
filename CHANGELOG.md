@@ -1,3 +1,12 @@
+## 5.4.48（2026-12-15）
+
+用户工单：飞牛音乐底部控制栏**播放进度条拖不动**（鼠标移上去也不展开进度条）；用户明确要求「把底部控制栏改回默认比例和大小」。
+
+- 根因：v4.0.83 给 `/music` 加了 `.music-player-glass{transform:scale(.8);transform-origin:bottom center}`。飞牛音乐前端底部播放条根容器（`div.music-player-layout-transition.relative.flex…`，React 内联 `height:72`）的 `getBoundingClientRect()` 高度随之变成 **57.6**；而它的 `onMouseMove` 用 `localY = clientY - rect.top ∈ [59,72]`（展开后 `[40,72]`）判断「鼠标在条底部」→ 57.6 永远够不到 59 → `isProgressHovered` 恒 `false` → 展开块恒 `opacity:0`、进度 `input[type=range].music-player-progress-input` 恒 `pointer-events:none` → 不能悬停展开、更拖不动。
+  （单位机 5.4.47 上 CDP 实测：根容器 rect 高 `57.5969`、`transform: matrix(0.8,0,0,0.8,0,0)`；直接以 `localY=63` 调它的 `onMouseMove` 才会翻成 `pointer-events:auto`。）
+- 修复：`titlebar-inject.js` /music 分支里**撤回 v4.0.83 那条 `.music-player-glass{transform…}`**，播放条恢复默认 100%（576×72，宽窗为 100% 宽 ×72）；悬停热区（底部 13px）和展开态进度条几何随之自然恢复。
+- 影响面：仅 `/music` 应用窗底部播放条外观（回到 4.0.82 的尺寸）；/music 其它规则（body `padding-top` 让位、`#root` 高度、`data-now-playing-shell` 下推、四角圆角）不动。
+
 ## 5.4.47（2026-12-15）
 
 用户工单：设置 →「界面」→「关闭应用窗口时隐藏到托盘」**取消勾选后点「保存界面设置」不生效**（还是「已开启（隐藏到托盘）」，重启也不变）。

@@ -3420,8 +3420,8 @@ const __WIN_RATIO_PRESETS = { '16:9': [16, 9], '16:10': [16, 10], '4:3': [4, 3],
 function __mainRatioWH() {
   try {
     const s = loadSettings() || {};
-    const k = String(s.windowRatio || 'free');
-    if (k === 'free' || k === 'default') return null; // v5.4.54：旧值 default（原 900:553）迁移为 free 不锁比例
+    const k = String(s.windowRatio || 'follow');
+    if (k === 'follow' || k === 'free' || k === 'default') return null; // v5.4.55：follow=默认·记住上次（不锁比例）；free=自由；旧值 default 同义
     return __WIN_RATIO_PRESETS[k] || null;
   } catch (_) { return null; }
 }
@@ -14661,7 +14661,7 @@ function createMainWindow(partition, loadTarget) {
   // v5.4.53：选了非默认比例预设时，无存档的默认窗口高度也按该比例算（1200 宽换算）。v5.4.54：无比例（free）即默认高度。
   try {
     const __r053 = __mainRatioWH();
-    const __k053 = String((loadSettings() || {}).windowRatio || 'free');
+    const __k053 = String((loadSettings() || {}).windowRatio || 'follow');
     if (__r053 && __k053 !== 'free') {
       __defH53 = Math.round(__defaultWinW * __r053[1] / __r053[0]) + __titlebarStrip;
     }
@@ -18363,7 +18363,7 @@ ipcMain.handle('settings:get', async () => {
     // v5.3.45（用户需求）：关闭应用窗时隐藏到托盘而不是退出（全局开关，默认开）
     hideAppOnClose: s.hideAppOnClose === undefined ? true : !!s.hideAppOnClose,
     // v5.4.53：窗口比例预设（主窗 / 应用窗 / 应用窗拖动锁比例）
-    windowRatio: (() => { const k = String(s.windowRatio || 'free'); return (k === 'free' || __WIN_RATIO_PRESETS[k]) ? k : 'free'; })(), // v5.4.54：default→free
+    windowRatio: (() => { const k = String(s.windowRatio || 'follow'); if (k === 'default') return 'follow'; return (k === 'follow' || k === 'free' || __WIN_RATIO_PRESETS[k]) ? k : 'follow'; })(), // v5.4.55：默认=follow(记住上次)
     appWindowRatio: (() => { const k = String(s.appWindowRatio || 'follow'); return ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(k) ? k : 'follow'; })(),
     appWindowLockRatio: s.appWindowLockRatio === undefined ? true : !!s.appWindowLockRatio,
     // v3.0.76：透明界面改为透明度百分比（0~100），uiTransparent 保留向后兼容
@@ -18814,9 +18814,9 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
       : ((__fileCfg && __fileCfg.hideAppOnClose === undefined) ? true : !!__fileCfg.hideAppOnClose);
     // v5.4.53：窗口比例（主窗 / 应用窗 / 应用窗锁比例）
     const __ratioKeyOk = (v, keys) => typeof v === 'string' && keys.indexOf(v) >= 0;
-    // v5.4.54：主窗旧值 default（900:553）不再接受，统一落到 free（不锁比例）
-    const windowRatio = __ratioKeyOk(opts && opts.windowRatio, ['free', '16:9', '16:10', '4:3', '21:9'])
-      ? opts.windowRatio : ((__fileCfg && __ratioKeyOk(__fileCfg.windowRatio, ['free', '16:9', '16:10', '4:3', '21:9'])) ? __fileCfg.windowRatio : 'free');
+    // v5.4.55：主窗比例加「默认 · 记住上次」(follow)；旧值 default（900:553）不再接受，统一落到 follow（不锁比例）
+    const windowRatio = __ratioKeyOk(opts && opts.windowRatio, ['follow', 'free', '16:9', '16:10', '4:3', '21:9'])
+      ? opts.windowRatio : ((__fileCfg && __ratioKeyOk(__fileCfg.windowRatio, ['follow', 'free', '16:9', '16:10', '4:3', '21:9'])) ? __fileCfg.windowRatio : 'follow');
     const appWindowRatio = __ratioKeyOk(opts && opts.appWindowRatio, ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'])
       ? opts.appWindowRatio : ((__fileCfg && __ratioKeyOk(__fileCfg.appWindowRatio, ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'])) ? __fileCfg.appWindowRatio : 'follow');
     const appWindowLockRatio = (opts && typeof opts.appWindowLockRatio === 'boolean')

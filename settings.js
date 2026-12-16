@@ -722,9 +722,9 @@
       if (optHideAppOnClose) { optHideAppOnClose.checked = info.hideAppOnClose !== false; syncHideAppOnCloseLabel(); }
       // v5.4.53：窗口比例回填（老配置没有字段 → 默认值）
       if (optWinRatio) {
-        const __wr0 = String(info.windowRatio || 'free');
-        const __wr = (__wr0 === 'default') ? 'free' : __wr0; // v5.4.54：老值 default(900:553) → free
-        optWinRatio.value = ['free', '16:9', '16:10', '4:3', '21:9'].includes(__wr) ? __wr : 'free';
+        const __wr0 = String(info.windowRatio || 'follow');
+        const __wr = (__wr0 === 'default') ? 'follow' : __wr0; // v5.4.55：老值 default(900:553) → follow(记住上次)；free 保留
+        optWinRatio.value = ['follow', 'free', '16:9', '16:10', '4:3', '21:9'].includes(__wr) ? __wr : 'follow';
       }
       if (optAppWinRatio) {
         const __ar = String(info.appWindowRatio || 'follow');
@@ -789,7 +789,7 @@
           hideAccountBall: !!(optHideBall && optHideBall.checked),
           hideAppOnClose: !!(optHideAppOnClose && optHideAppOnClose.checked),
           // v5.4.53：窗口比例落盘（主窗保存立即生效；应用窗下次打开生效）
-          windowRatio: optWinRatio ? String(optWinRatio.value || 'free') : 'free', // v5.4.54：主窗无 900:553 预设，兜底 free
+          windowRatio: optWinRatio ? String(optWinRatio.value || 'follow') : 'follow', // v5.4.55：主窗默认 follow(记住上次)
           appWindowRatio: optAppWinRatio ? String(optAppWinRatio.value || 'follow') : 'follow',
           appWindowLockRatio: !!(optAppWinLock && optAppWinLock.checked),
           // v4.0.31（用户需求 2）：悬浮球外观落盘

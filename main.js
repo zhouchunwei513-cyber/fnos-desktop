@@ -3413,17 +3413,68 @@ function refreshTitlebarStrip() {
   return __titlebarStrip;
 }
 
-// 主窗比例锁定：画面=内容区减标题栏高，内容区高=round(宽×553/900)+标题栏高，再反推外框
+// 主窗比例锁定：画面=内容区减标题栏高，内容区高=round(宽×比例高/比例宽)+标题栏高，再反推外框
+// v5.4.53（用户需求：偏好设置里设主窗/应用窗比例）：比例改为可配置。默认仍是飞牛原生 900:553；
+// 可设 16:9 / 16:10 / 4:3 / 21:9，free = 不锁定（自由拖）。
+const __WIN_RATIO_PRESETS = { default: [900, 553], '16:9': [16, 9], '16:10': [16, 10], '4:3': [4, 3], '21:9': [21, 9] };
+function __mainRatioWH() {
+  try {
+    const s = loadSettings() || {};
+    const k = String(s.windowRatio || 'default');
+    if (k === 'free') return null;
+    return __WIN_RATIO_PRESETS[k] || __WIN_RATIO_PRESETS.default;
+  } catch (_) { return __WIN_RATIO_PRESETS.default; }
+}
+function __appRatioWH() {
+  try {
+    const s = loadSettings() || {};
+    const k = String(s.appWindowRatio || 'follow');
+    if (k === 'follow' || k === 'free') return null;
+    if (k === 'main') return __mainRatioWH();
+    return __WIN_RATIO_PRESETS[k] || null;
+  } catch (_) { return null; }
+}
 function __mainAspectFix(win) {
   const [cw, ch] = win.getContentSize();
   const [w, h] = win.getSize();
   const dx = w - cw, dy = h - ch;
-  const tch = Math.round(cw * 553 / 900) + __titlebarStrip;
-  const tcw = Math.round((ch - __titlebarStrip) * 900 / 553);
+  const __rwh = __mainRatioWH();
+  if (!__rwh) return [w, h];
+  const __rW = __rwh[0], __rH = __rwh[1];
+  const tch = Math.round(cw * __rH / __rW) + __titlebarStrip;
+  const tcw = Math.round((ch - __titlebarStrip) * __rW / __rH);
   const errH = Math.abs(ch - tch), errW = Math.abs(cw - tcw);
   let nw = w, nh = h;
   if (errW <= errH) { nh = tch + dy; } else { nw = tcw + dx; }
   return [nw, nh];
+}
+// v5.4.53：设置页保存后立刻按新比例调整主窗；并把最小高度跟着放宽（否则 21:9 会被 minHeight 600 顶住破比例）
+function __applyMainRatioNow() {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed() || __isFsOn(mainWindow) || __maxOn(mainWindow)) return;
+    const __rwh = __mainRatioWH();
+    if (__rwh) {
+      const __mh = Math.min(600, Math.round(900 * __rwh[1] / __rwh[0]) + __titlebarStrip);
+      try { mainWindow.setMinimumSize(900, Math.max(300, __mh)); } catch (_) {}
+      const [nw, nh] = __mainAspectFix(mainWindow);
+      const [w, h] = mainWindow.getSize();
+      if (Math.abs(nw - w) > 1 || Math.abs(nh - h) > 1) {
+        // 换比例后把窗口夹回当前显示器工作区（21:9 拉宽不会跑出屏幕右侧/底部）
+        const b = mainWindow.getBounds();
+        let nx = b.x, ny = b.y;
+        try {
+          const wa = screen.getDisplayMatching({ x: b.x, y: b.y, width: Math.max(1, w), height: Math.max(1, h) }).workArea;
+          if (nx + nw > wa.x + wa.width) nx = wa.x + wa.width - nw;
+          if (ny + nh > wa.y + wa.height) ny = wa.y + wa.height - nh;
+          if (nx < wa.x) nx = wa.x;
+          if (ny < wa.y) ny = wa.y;
+        } catch (_) {}
+        mainWindow.setBounds({ x: Math.round(nx), y: Math.round(ny), width: Math.round(nw), height: Math.round(nh) });
+      }
+    } else {
+      try { mainWindow.setMinimumSize(900, 600); } catch (_) {}
+    }
+  } catch (_) {}
 }
 
 // v1.17.7：本地 IPTV 代理已彻底移除。
@@ -10410,6 +10461,39 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   };
   // v3.0.43：比例——程序内打开 86%，其余（快捷方式/冷启动）100% 保持原尺寸。
   const __geoRatio41 = __fnIsInApp36 ? 0.86 : 1.0;
+  // v5.4.53（用户需求）：应用窗比例预设（偏好设置 → 窗口比例）。
+  //   follow=默认行为（记住上次大小/适配主窗）；main=跟随主窗口比例；free=不限制；其余=固定比例（外框 w:h）。
+  const __appRatioCfg53 = __appRatioWH();
+  const __appRatioLock53 = (() => { try { const s = loadSettings() || {}; return s.appWindowLockRatio !== false; } catch (_) { return true; } })();
+  // 把任意 w/h 调成规定比例（宽度为准换算高度）
+  const __ratioSize53 = (w0, h0) => {
+    try {
+      const rW = __appRatioCfg53[0], rH = __appRatioCfg53[1];
+      const w = Math.max(1, Math.round(Number(w0) || 0));
+      let h = Math.round(w * rH / rW);
+      if (!(h > 0)) h = Math.max(1, Math.round(Number(h0) || 0));
+      return { width: w, height: h };
+    } catch (_) { return { width: Math.round(w0 || 0), height: Math.round(h0 || 0) }; }
+  };
+  // 无存档时：按比例在主窗画布内适配（86% 宽/92% 高上限）并居中
+  const __fitRatioGeo53 = (base) => {
+    const rW = __appRatioCfg53[0], rH = __appRatioCfg53[1];
+    let w = Math.round(base.w * 0.86);
+    let h = Math.round(w * rH / rW);
+    const maxH = Math.round(base.h * 0.92);
+    if (h > maxH) { h = maxH; w = Math.round(h * rW / rH); }
+    w = Math.max(320, Math.min(w, base.w));
+    h = Math.max(240, Math.min(h, base.h));
+    return __fitGeo41(base, w, h, 1, __barStrip41());
+  };
+  const __clampGeo53 = (g) => {
+    try {
+      const wa = screen.getPrimaryDisplay().workArea;
+      g.x = Math.max(wa.x, Math.min(g.x, wa.x + wa.width - g.width));
+      g.y = Math.max(wa.y, Math.min(g.y, wa.y + wa.height - g.height));
+    } catch (_) {}
+    return g;
+  };
   // v5.4.44（用户工单 m03560，2026-12-14）：程序内打开的内嵌窗应用（飞牛桌面里点图标 = source:in-app，
   // 或 manifest windowType:embed，或带 --fnos-embed-style 的内嵌形态窗）——
   //   ① 位置一律主窗画布居中（不沿用上次位置，用户：开出来默认居中）；
@@ -10439,16 +10523,26 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
         // v5.4.44：内嵌窗——位置不沿用（一律居中），只沿用尺寸 + 记住的最大化状态
         __geoMax44 = !!__stored87.max;
         const __base44 = __mainContentRect41();
-        const __g44 = __fitGeo41(__base44, __stored87.width, __stored87.height, 1, __barStrip41());
+        let __w44 = __stored87.width, __h44 = __stored87.height;
+        if (__appRatioCfg53) { const __rs44 = __ratioSize53(__w44, __h44); __w44 = __rs44.width; __h44 = __rs44.height; }
+        const __g44 = __fitGeo41(__base44, __w44, __h44, 1, __barStrip41());
         try { dlog('info', 'appwin.geo44', { key: __gkey87, mode: 'inapp-centered', stored: __stored87, final: __g44 }); } catch (_) {}
         return __g44;
       }
       if (__stored87) {
         try { dlog('info', 'appwin.geo87', { key: __gkey87, restored: __stored87 }); } catch (_) {}
+        if (__appRatioCfg53) {
+          const __rs53 = __ratioSize53(__stored87.width, __stored87.height);
+          const __g53 = __clampGeo53({ x: __stored87.x, y: __stored87.y, width: __rs53.width, height: __rs53.height, max: !!__stored87.max });
+          try { dlog('info', 'appwin.geo53', { key: __gkey87, ratio: __appRatioCfg53.join(':'), restored: __stored87, final: __g53 }); } catch (_) {}
+          return __g53;
+        }
         return __stored87;
       }
       const base = __mainContentRect41();
-      const __g = __fitGeo41(base, opts && opts.width, opts && opts.height, __geoRatio41, __barStrip41());
+      const __g = __appRatioCfg53
+        ? __fitRatioGeo53(base)
+        : __fitGeo41(base, opts && opts.width, opts && opts.height, __geoRatio41, __barStrip41());
       // v3.0.43 诊断：source、基准来源（content/normal/bounds/workarea）、基准矩形、比例、最终落位。
       try {
         dlog('info', 'appwin.geo43', {
@@ -10568,8 +10662,9 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     y: __geo36 ? __geo36.y : undefined,
     width: __geo36 ? __geo36.width : (opts.width || 1280),
     height: __geo36 ? __geo36.height : (opts.height || 820),
-    minWidth: __fnIsInApp36 ? 880 : 900,
-    minHeight: __fnIsInApp36 ? 580 : 600,
+    // v5.4.53：比例预设生效时最小尺寸不得顶破比例（如 21:9 的适配高 448 < 580，minHeight 580 会把窗口撑高破坏比例）
+    minWidth: (__appRatioCfg53 && __geo36) ? Math.min(__fnIsInApp36 ? 880 : 900, Math.max(480, __geo36.width)) : (__fnIsInApp36 ? 880 : 900),
+    minHeight: (__appRatioCfg53 && __geo36) ? Math.min(__fnIsInApp36 ? 580 : 600, Math.max(300, __geo36.height)) : (__fnIsInApp36 ? 580 : 600),
     title: opts.title || APP_NAME,
     // v2.15.38：恢复应用窗透明（transparent:true + #00000000）——用户要求标题栏透明（透出桌面壁纸）。
     // v2.15.36 已用 disable-gpu-compositing 根治白板，透明窗口本身不是白板根因；应用窗内容由
@@ -10942,6 +11037,35 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
       } catch (_) {}
     }
   }
+
+  // v5.4.53：应用窗锁定比例——用户拖边框改尺寸后（resized）校正一次；
+  // 用 will-resize 闸门只认「用户手动改尺寸」，避免移动/最大化还原的伪 resized 被误改（同主窗 v3.0.23 思路）。
+  try {
+    if (__appRatioCfg53 && __appRatioLock53) {
+      let __arUser53 = 0, __arLock53 = false;
+      win.on('will-resize', () => { __arUser53 = Date.now(); });
+      win.on('resized', () => {
+        try {
+          if (__arLock53 || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+          if (__winDragState) return;
+          if (__winDragEndAt && Date.now() - __winDragEndAt < 1500) return;
+          if (Date.now() < __fsGuardUntil) return;
+          if (!__arUser53 || (Date.now() - __arUser53) > 4000) return;
+          __arUser53 = 0;
+          const [w0, h0] = win.getSize();
+          const rW = __appRatioCfg53[0], rH = __appRatioCfg53[1];
+          const tH = Math.round(w0 * rH / rW), tW = Math.round(h0 * rW / rH);
+          const errH = Math.abs(h0 - tH), errW = Math.abs(w0 - tW);
+          let nw = w0, nh = h0;
+          if (errW <= errH) { nw = tW; } else { nh = tH; }
+          if (Math.abs(nw - w0) <= 1 && Math.abs(nh - h0) <= 1) return;
+          __arLock53 = true;
+          try { win.setSize(Math.max(1, nw), Math.max(1, nh)); } catch (_) {}
+          setTimeout(() => { __arLock53 = false; }, 260);
+        } catch (_) { __arLock53 = false; }
+      });
+    }
+  } catch (_) {}
 
   // v2.0.0：为每个子应用窗口设置独立 AppUserModelId，避免 Windows 任务栏图标合并/空白
   try {
@@ -14506,6 +14630,7 @@ function createMainWindow(partition, loadTarget) {
   // v2.17.0：默认窗口改为固定 1200×740（DPI 方案 A），不再随主屏 workArea 自适应。
   const __defaultWinW = 1200;
   const __defaultWinH = 740;
+  let __defH53 = __defaultWinH;
   let savedBounds = null;
   try {
     const b = loadSettings().windowBounds;
@@ -14533,33 +14658,47 @@ function createMainWindow(partition, loadTarget) {
 
 
   refreshTitlebarStrip();
+  // v5.4.53：选了非默认比例预设时，无存档的默认窗口高度也按该比例算（1200 宽换算）。
+  try {
+    const __r053 = __mainRatioWH();
+    const __k053 = String((loadSettings() || {}).windowRatio || 'default');
+    if (__r053 && __k053 !== 'default' && __k053 !== 'free') {
+      __defH53 = Math.round(__defaultWinW * __r053[1] / __r053[0]) + __titlebarStrip;
+    }
+  } catch (_) {}
   // v2.15.68：主窗口锁定用户实测「桌面画面」比例 45:27.65（画面=内容区减自绘标题栏）。
   // 画面高=round(画面宽×553/900)，窗口高=画面高+标题栏高；savedBounds 是外框，边框差≈0 此处忽略。
   if (savedBounds) {
     // v3.0.23：再夹一次工作区上限——历史记录里可能存着被「越拖越大」污染的巨尺寸
     // （实测出现过 2425x1526，工作区只有 1600x860），启动时不夹会直接开出一个超大窗口。
+    // v5.4.53：比例按设置（windowRatio）换算；free = 不锁，直接采用存档尺寸（仅夹工作区）。
     try {
       const __waW = (__primaryWA && __primaryWA.width) || 1600;
       const __waH = (__primaryWA && __primaryWA.height) || 860;
-      const __capW = Math.min(__waW, Math.round(Math.max(900, __waH - __titlebarStrip) * 900 / 553));
-      if (savedBounds.width > __capW) {
-        savedBounds.width = __capW;
-        savedBounds.height = Math.round(__capW * 553 / 900) + __titlebarStrip;
+      const __rwh53 = __mainRatioWH();
+      if (__rwh53) {
+        const __rW53 = __rwh53[0], __rH53 = __rwh53[1];
+        const __capW = Math.min(__waW, Math.round(Math.max(900, __waH - __titlebarStrip) * __rW53 / __rH53));
+        if (savedBounds.width > __capW) {
+          savedBounds.width = __capW;
+          savedBounds.height = Math.round(__capW * __rH53 / __rW53) + __titlebarStrip;
+        }
+        if (savedBounds.height > __waH) savedBounds.height = __waH;
+        const targetH = Math.round(savedBounds.width * __rH53 / __rW53) + __titlebarStrip;
+        const targetW = Math.round((savedBounds.height - __titlebarStrip) * __rW53 / __rH53);
+        const errH = Math.abs(savedBounds.height - targetH);
+        const errW = Math.abs(savedBounds.width - targetW);
+        if (errW <= errH) { savedBounds.height = targetH; }
+        else { savedBounds.width = targetW; }
+      } else {
+        savedBounds.width = Math.min(savedBounds.width, __waW);
+        savedBounds.height = Math.min(savedBounds.height, __waH);
       }
-      if (savedBounds.height > __waH) savedBounds.height = __waH;
-    } catch (_) {}
-    try {
-      const targetH = Math.round(savedBounds.width * 553 / 900) + __titlebarStrip;
-      const targetW = Math.round((savedBounds.height - __titlebarStrip) * 900 / 553);
-      const errH = Math.abs(savedBounds.height - targetH);
-      const errW = Math.abs(savedBounds.width - targetW);
-      if (errW <= errH) { savedBounds.height = targetH; }
-      else { savedBounds.width = targetW; }
     } catch (_) {}
   }
   mainWindow = new BrowserWindow({
     width: savedBounds ? savedBounds.width : __defaultWinW,
-    height: savedBounds ? savedBounds.height : __defaultWinH,
+    height: savedBounds ? savedBounds.height : __defH53,
     x: savedBounds && Number.isFinite(savedBounds.x) ? savedBounds.x : undefined,
     y: savedBounds && Number.isFinite(savedBounds.y) ? savedBounds.y : undefined,
     minWidth: 900,
@@ -18223,6 +18362,10 @@ ipcMain.handle('settings:get', async () => {
     hideAccountBall: s.hideAccountBall === true,
     // v5.3.45（用户需求）：关闭应用窗时隐藏到托盘而不是退出（全局开关，默认开）
     hideAppOnClose: s.hideAppOnClose === undefined ? true : !!s.hideAppOnClose,
+    // v5.4.53：窗口比例预设（主窗 / 应用窗 / 应用窗拖动锁比例）
+    windowRatio: (() => { const k = String(s.windowRatio || 'default'); return (k === 'free' || __WIN_RATIO_PRESETS[k]) ? k : 'default'; })(),
+    appWindowRatio: (() => { const k = String(s.appWindowRatio || 'follow'); return ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(k) ? k : 'follow'; })(),
+    appWindowLockRatio: s.appWindowLockRatio === undefined ? true : !!s.appWindowLockRatio,
     // v3.0.76：透明界面改为透明度百分比（0~100），uiTransparent 保留向后兼容
     uiTransparent: __uiAlphaPct(s) > 0,
     uiTransparentAlpha: __uiAlphaPct(s),
@@ -18669,6 +18812,15 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     const hideAppOnClose = (opts && typeof opts.hideAppOnClose === 'boolean')
       ? opts.hideAppOnClose
       : ((__fileCfg && __fileCfg.hideAppOnClose === undefined) ? true : !!__fileCfg.hideAppOnClose);
+    // v5.4.53：窗口比例（主窗 / 应用窗 / 应用窗锁比例）
+    const __ratioKeyOk = (v, keys) => typeof v === 'string' && keys.indexOf(v) >= 0;
+    const windowRatio = __ratioKeyOk(opts && opts.windowRatio, ['default', 'free', '16:9', '16:10', '4:3', '21:9'])
+      ? opts.windowRatio : ((__fileCfg && __ratioKeyOk(__fileCfg.windowRatio, ['default', 'free', '16:9', '16:10', '4:3', '21:9'])) ? __fileCfg.windowRatio : 'default');
+    const appWindowRatio = __ratioKeyOk(opts && opts.appWindowRatio, ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'])
+      ? opts.appWindowRatio : ((__fileCfg && __ratioKeyOk(__fileCfg.appWindowRatio, ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'])) ? __fileCfg.appWindowRatio : 'follow');
+    const appWindowLockRatio = (opts && typeof opts.appWindowLockRatio === 'boolean')
+      ? opts.appWindowLockRatio
+      : ((__fileCfg && __fileCfg.appWindowLockRatio === undefined) ? true : !!__fileCfg.appWindowLockRatio);
     fnosLog('info', 'ball', 'set-ui-options.hideAccountBall', {
       fromOpts: !!(opts && typeof opts.hideAccountBall === 'boolean'),
       value: hideBall,
@@ -18692,6 +18844,9 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
       activeSkin: activeSkin,
       hideAccountBall: hideBall,
       hideAppOnClose,
+      windowRatio,
+      appWindowRatio,
+      appWindowLockRatio,
       ballAppearanceMode: ballCfg.ballAppearanceMode,
       ballMaterial: ballCfg.ballMaterial,
       ballSolidColor: ballCfg.ballSolidColor,
@@ -18720,6 +18875,9 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     cachedSettings.activeSkin = activeSkin;
     cachedSettings.hideAccountBall = hideBall;
     cachedSettings.hideAppOnClose = hideAppOnClose;
+    cachedSettings.windowRatio = windowRatio;
+    cachedSettings.appWindowRatio = appWindowRatio;
+    cachedSettings.appWindowLockRatio = appWindowLockRatio;
     cachedSettings.ballAppearanceMode = ballCfg.ballAppearanceMode;
     cachedSettings.ballMaterial = ballCfg.ballMaterial;
     cachedSettings.ballSolidColor = ballCfg.ballSolidColor;
@@ -18746,6 +18904,8 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
         } catch (_) {}
       }
     }
+    // v5.4.53：窗口比例改动即时生效（主窗按新比例重排尺寸；应用窗下次打开生效）
+    try { __applyMainRatioNow(); } catch (_) {}
     // v1.58：广播【完整标题栏样式对象】（autoHide+opacity+color）
     // 注意：必须是对象；历史上发裸布尔值会被 titlebar-inject 的对象守卫丢弃导致开关不生效
     const __skinCfg = resolveSkinConfig();

@@ -362,6 +362,17 @@
   };
   if (optHideAppOnClose) optHideAppOnClose.addEventListener('change', syncHideAppOnCloseLabel);
 
+  // v5.4.53（用户需求）：窗口比例（主窗 / 应用窗 / 应用窗锁比例）
+  // v5.4.53：窗口比例改成玻璃自定义下拉（与全局 .glass-select 统一风格）
+  const optWinRatio = bindGlassSelect(document.querySelector('[data-select="window-ratio"]'));
+  const optAppWinRatio = bindGlassSelect(document.querySelector('[data-select="app-window-ratio"]'));
+  const optAppWinLock = document.getElementById('opt-app-window-lock-ratio');
+  const optAppWinLockLabel = document.getElementById('opt-app-window-lock-ratio-label');
+  const syncAppWinLockLabel = () => {
+    if (optAppWinLockLabel) optAppWinLockLabel.textContent = (optAppWinLock && !optAppWinLock.checked) ? '已关闭（可自由拖动）' : '已开启（拖动保持比例）';
+  };
+  if (optAppWinLock) optAppWinLock.addEventListener('change', syncAppWinLockLabel);
+
   // v3.0.76（用户要求：删除深色模式，改成调透明度）——
   // 「透明界面」由开关改为百分比滑块：0% = 深色实底（原深色模式）、100% = 完全透明。
   // 拖动时只做预览（本页立即变 + 广播给其它窗口），点「保存界面设置」才落盘生效。
@@ -709,6 +720,16 @@
       if (optTbAutoHide) { optTbAutoHide.checked = info.titleBarAutoHide === true; syncTbLabel(); }
       if (optHideBall) { optHideBall.checked = info.hideAccountBall === true; syncHideBallLabel(); }
       if (optHideAppOnClose) { optHideAppOnClose.checked = info.hideAppOnClose !== false; syncHideAppOnCloseLabel(); }
+      // v5.4.53：窗口比例回填（老配置没有字段 → 默认值）
+      if (optWinRatio) {
+        const __wr = String(info.windowRatio || 'default');
+        optWinRatio.value = ['default', 'free', '16:9', '16:10', '4:3', '21:9'].includes(__wr) ? __wr : 'default';
+      }
+      if (optAppWinRatio) {
+        const __ar = String(info.appWindowRatio || 'follow');
+        optAppWinRatio.value = ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(__ar) ? __ar : 'follow';
+      }
+      if (optAppWinLock) { optAppWinLock.checked = info.appWindowLockRatio !== false; syncAppWinLockLabel(); }
       if (keepLoginToggle) keepLoginToggle.checked = info.keepLogin !== false;
       uiAlphaPct = (info.uiTransparentAlpha != null && Number.isFinite(Number(info.uiTransparentAlpha)))
         ? Math.max(0, Math.min(100, Math.round(Number(info.uiTransparentAlpha))))
@@ -766,6 +787,10 @@
           titleBarDivider: !!tbState.divider,
           hideAccountBall: !!(optHideBall && optHideBall.checked),
           hideAppOnClose: !!(optHideAppOnClose && optHideAppOnClose.checked),
+          // v5.4.53：窗口比例落盘（主窗保存立即生效；应用窗下次打开生效）
+          windowRatio: optWinRatio ? String(optWinRatio.value || 'default') : 'default',
+          appWindowRatio: optAppWinRatio ? String(optAppWinRatio.value || 'follow') : 'follow',
+          appWindowLockRatio: !!(optAppWinLock && optAppWinLock.checked),
           // v4.0.31（用户需求 2）：悬浮球外观落盘
           ballAppearanceMode: ballState.mode,
           ballMaterial: ballState.material,

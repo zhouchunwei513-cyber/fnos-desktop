@@ -274,6 +274,52 @@
         <span class="bar"></span>
         <h2>界面</h2>
       </div>
+
+      <!-- v5.4.53（用户需求）：窗口比例预设 —— 像游戏分辨率预设那样选「比例」，窗口大小仍按可用空间自动适配 -->
+      <div style="padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div class="hotkey-title">窗口比例</div>
+        <div class="hotkey-sub">给主程序窗口和应用窗口套一个固定画面比例（类似游戏的宽屏比例预设）。窗口大小仍随屏幕/主窗自动适配，只是形状按所选比例走。</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:10px">
+          <div class="hotkey-sub" style="margin:0">主程序窗口比例</div>
+          <div class="glass-select" data-select="window-ratio" data-value="default" tabindex="0" style="min-width:214px">
+            <span class="glass-select-value">默认 · 900:553</span>
+            <svg class="glass-select-arrow" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <div class="glass-select-menu">
+              <div class="glass-select-option selected" data-value="default">默认 · 900:553</div>
+              <div class="glass-select-option" data-value="16:9">宽屏 · 16:9</div>
+              <div class="glass-select-option" data-value="16:10">黄金 · 16:10</div>
+              <div class="glass-select-option" data-value="4:3">经典 · 4:3</div>
+              <div class="glass-select-option" data-value="21:9">超宽 · 21:9</div>
+              <div class="glass-select-option" data-value="free">自由 · 不锁定</div>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:10px">
+          <div class="hotkey-sub" style="margin:0">应用窗口比例</div>
+          <div class="glass-select" data-select="app-window-ratio" data-value="follow" tabindex="0" style="min-width:214px">
+            <span class="glass-select-value">默认 · 记住上次</span>
+            <svg class="glass-select-arrow" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <div class="glass-select-menu">
+              <div class="glass-select-option selected" data-value="follow">默认 · 记住上次</div>
+              <div class="glass-select-option" data-value="main">主窗 · 同步比例</div>
+              <div class="glass-select-option" data-value="16:9">宽屏 · 16:9</div>
+              <div class="glass-select-option" data-value="16:10">黄金 · 16:10</div>
+              <div class="glass-select-option" data-value="4:3">经典 · 4:3</div>
+              <div class="glass-select-option" data-value="21:9">超宽 · 21:9</div>
+              <div class="glass-select-option" data-value="free">自由 · 不锁定</div>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:10px">
+          <div class="hotkey-sub" style="margin:0">拖动边框时锁定应用窗口比例</div>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none">
+            <input type="checkbox" id="opt-app-window-lock-ratio" style="width:18px;height:18px;cursor:pointer" checked />
+            <span id="opt-app-window-lock-ratio-label" style="font-size:13px;color:var(--text-secondary,#aab0c0)">已开启（拖动保持比例）</span>
+          </label>
+        </div>
+        <div class="hotkey-sub" style="margin-top:8px">说明：主窗口比例保存后立即生效；应用窗口比例对新打开（或重新打开）的应用窗口生效。「程序内打开」「快捷方式打开」的独立应用窗都适用；飞牛桌面的页内窗口（系统设置等）由飞牛自己管理尺寸，不受此项影响。</div>
+      </div>
+
       <!-- v1.52.0：自定义标题栏自动隐藏开关 -->
       <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
         <div>

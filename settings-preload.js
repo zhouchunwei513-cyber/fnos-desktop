@@ -58,6 +58,11 @@ contextBridge.exposeInMainWorld('fnosSettings', {
       // 但本白名单漏放行 → 用户取消勾选点「保存界面设置」，主进程收不到 false 仍按文件值 true，
       // 保存后回弹（与 v3.0.27 hideAccountBall / v3.0.70 四角同款坑）。
       hideAppOnClose: typeof opts?.hideAppOnClose === 'boolean' ? opts.hideAppOnClose : undefined,
+      // v5.4.53（用户需求：偏好设置里设窗口比例）：主窗比例 / 应用窗比例 / 应用窗拖动锁比例。
+      // 白名单必须逐个放行（历史上 v3.0.27 / v3.0.70 / v5.4.47 都栽在漏字段上）。
+      windowRatio: ['default', 'free', '16:9', '16:10', '4:3', '21:9'].includes(opts?.windowRatio) ? opts.windowRatio : undefined,
+      appWindowRatio: ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(opts?.appWindowRatio) ? opts.appWindowRatio : undefined,
+      appWindowLockRatio: typeof opts?.appWindowLockRatio === 'boolean' ? opts.appWindowLockRatio : undefined,
       // v4.0.31（用户需求 2）：悬浮球外观。和 v3.0.70 四角、v3.0.23 悬浮球开关同款坑 ——
       // 白名单漏一个字段，设置页保存后静默回弹，所以六个字段必须逐个放行。
       ballAppearanceMode: (opts?.ballAppearanceMode === 'custom' || opts?.ballAppearanceMode === 'follow') ? opts.ballAppearanceMode : undefined,

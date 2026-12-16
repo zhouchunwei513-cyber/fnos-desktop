@@ -1,3 +1,27 @@
+## 5.4.52（2026-12-16）
+
+修复 v5.4.50 的夹取钉住被「单击标题栏」摘掉后，再开/切换页内应用时窗口跳回越界旧坐标（out-of-bounds 16px）的问题（用户反馈：**程序内打开应用会出现**）。
+
+- 根因：v5.4.50 的 `pointerdown` 在按下时就调用 `__clampRelease(win)`，**永久摘掉** `data-fnos-iw-clamp` 与 CSS 变量钉住——单击标题栏（没拖动，只为了置前/聚焦）也会摘。之后飞牛任意重渲染（打开/切换另一个页内应用、窗口列表更新）按内部状态把 inline style 写回 localStorage 里的旧几何（如 `trim.setting` top 132，可用高 756），窗口又被写回越界位置并再跳 16px；放下来后下一轮再夹/再写，观感就是「程序内打开应用时窗口上下跳」。
+- 修复（`titlebar-inject.js`）：
+  1. 钉住保持到**真的开始拖**才临时放开：`pointerdown` 不再抬钉住，`onMove` 越过 2px 阈值时才 `__clampBeginDrag(win)`（先把当前视觉位置取整写回内联 style，再打 `data-fnos-iw-drag="1"`）；
+  2. 拖动期间（`data-fnos-iw-drag="1"`）不应用钉住：`#fnos-iw-css` 的 clamp 规则追加 `:not([data-fnos-iw-drag="1"])`；
+  3. 松手 `__clampEndDrag(win)`：清 `drag` 标记，按最终 inline 位置 `__clampPos` + `__clampSticky` 重新钉住（位置不变，不跳）；
+  4. `left0/top0` 改从 `getComputedStyle` 读（钉住中的视觉位置），拖动起点不再依赖 inline 旧值；
+  5. 单击标题栏（未移动）完全不抬钉住、不摘钉住；置前仍走 v5.4.51 的 mousedown 补发。
+- 验证（单位机热部署 5.4.52 + CDP）：打开「系统设置」「文件管理」两窗 → 点后面「系统设置」标题栏空白：z 翻到 10000+ 置前，`data-fnos-iw-clamp` 仍为 1、rect top 156 不变（不跳回 172）；再 JS 打开/切换另一窗触发重渲染，仍为钉住值 116；拖动标题栏 -48,-36（left 133→85 / top 116→80）正常移动，松手后重新钉住且不再回弹；关闭、最大化类不受影响。
+
+## 5.4.51（2026-12-16）
+
+用户工单（页内应用窗截图标注）：**单击窗体标题栏，窗体不会切换到最前面**（程序内打开的应用窗「我的文件」「系统设置」叠在一起时，点后面那个窗的标题栏，它不会置前）。
+
+- 根因（单位机 CDP 实测）：飞牛的窗口置前逻辑挂在窗口根 div（`.trim-ui__app-layout--window`）的**原生 `mousedown`** 上（bundle 中 `vqe`：`root.addEventListener('mousedown', e => w(e))`，`w = useCallback(e => u?.(e))` → `onClick` prop = `activateTask(id)`）。v4.0.45 起的自绘标题栏 `pointerdown` 里 `e.preventDefault(); e.stopPropagation()` —— **preventDefault 会抑制兼容 `mousedown`**，于是点自绘栏空白处（含图标/标题区域，左块 `pointer-events:none` 使 target 为 bar 自身）时窗口根 div 的 mousedown 监听永远收不到 → 不置前（`click` 仍会触发但不带激活逻辑）。
+  - 复现（CDP 真实输入）：两窗叠放（`系统设置` z=15、`文件管理` z=10014），点后面 `系统设置` 的标题栏空白 (151,178)：`pointerdown` 后 `defaultPrevented=true`，document 上不再有 `mousedown`，两窗 z 不变；在窗口根 div 上人工 `dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))` → 立置前（z 15→10016，另一窗 10014→16）。
+  - 按钮路径本来就正常：自绘栏右侧 icons 带 `role="button"`，`pointerdown` 提前 return 不 preventDefault → 原生 mousedown 照常冒泡到窗口根 → 置前。
+- 修复（`titlebar-inject.js` 自绘栏 `pointerdown`，`role="button"` 早退之后、`__clampRelease` 之前）：`win.dispatchEvent(new MouseEvent('mousedown', { bubbles:true, cancelable:true, view:window, clientX:e.clientX, clientY:e.clientY, button:0, buttons:1 }))` —— 给窗口根元素补发 mousedown，触发飞牛的激活/置前回调（等价点到原 header 空白）；随后原有拖动/夹取释放逻辑不变。
+- 影响面：只影响主窗页内窗自绘标题栏的单击；拖动、按钮、双击最大化、夹取（v5.4.50）都不变。
+- 验证（单位机热部署 5.4.51 + CDP）：打开「系统设置」「文件管理」两窗叠放，点后面窗的标题栏 → 该窗 z 立即翻到 `10000+` 置前；再点另一窗标题栏也置前；拖动/按钮正常。
+
 ## 5.4.50（2026-12-16）
 
 用户工单：**打开「系统设置」应用后，窗口上下抖动**（录屏 22s：窗口出现 → 上下弹 3 次 → 消失 → 反复）。

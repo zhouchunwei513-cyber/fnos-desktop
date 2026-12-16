@@ -5581,7 +5581,9 @@ module.exports = function injectTitleBar(ctx) {
               // 夹取后的位置用 CSS 变量 + !important 钉住——飞牛会按自己的内部状态（localStorage UserSettings）
               // 在内联 style 里把旧坐标写回来（如 top:132），只写内联 style 会被它下一次重渲染盖掉；
               // 放大/全屏时飞牛给窗口加 !inset-0 / !inset-y-0，这里排除掉，别跟它的最大化打架。
-              + '[' + MARK + '-clamp="1"]:not([class*="!inset-0"]):not([class*="!inset-y-0"])'
+              // v5.4.52：拖动期间（data-fnos-iw-drag="1"）临时不钉，松手按最终位置重新钉住；
+              // 单击标题栏（未拖动）不再丢钉住——否则之后飞牛重渲染会把窗口写回越界旧坐标再跳一次。
+              + '[' + MARK + '-clamp="1"]:not([class*="!inset-0"]):not([class*="!inset-y-0"]):not([' + MARK + '-drag="1"])'
               + '{top:var(--fnos-iw-clamp-top)!important;left:var(--fnos-iw-clamp-left)!important}';
             (document.head || document.documentElement).appendChild(st);
           }
@@ -5621,7 +5623,9 @@ module.exports = function injectTitleBar(ctx) {
           return { L, T };
         };
         // v5.4.50：夹取结果「钉住」——把夹到的坐标写成元素上的 CSS 变量 + 标记属性，
-        // 重渲染时飞牛写回内联 style 也盖不过 !important 规则；用户拖动窗口时再放开（见 __clampRelease）。
+        // 重渲染时飞牛写回内联 style 也盖不过 !important 规则；
+        // v5.4.52：拖动期间用 data-fnos-iw-drag="1" 临时绕过钉住，松手按最终位置重新钉住
+        //          （v5.4.50 的 __clampRelease 会把钉住永久摘掉，之后飞牛一重渲染窗口又跳回 132）。
         const __clampSticky = (win, L, T) => {
           try {
             win.style.setProperty('--fnos-iw-clamp-left', L + 'px');
@@ -5629,14 +5633,25 @@ module.exports = function injectTitleBar(ctx) {
             win.setAttribute(MARK + '-clamp', '1');
           } catch (_) {}
         };
-        const __clampRelease = (win) => {
+        const __clampBeginDrag = (win) => {
           try {
-            if (!win || win.getAttribute(MARK + '-clamp') !== '1') return;
             const cs = getComputedStyle(win);
             const cl = parseFloat(cs.left), ct = parseFloat(cs.top);
+            // 先把「屏幕上实际位置」写回内联 style，再抬钉住——抬起时窗口不跳
             if (isFinite(cl)) win.style.left = Math.round(cl) + 'px';
             if (isFinite(ct)) win.style.top = Math.round(ct) + 'px';
-            win.removeAttribute(MARK + '-clamp');
+            win.setAttribute(MARK + '-drag', '1');
+          } catch (_) {}
+        };
+        const __clampEndDrag = (win) => {
+          try {
+            const il = parseFloat(win.style.left), it = parseFloat(win.style.top);
+            win.removeAttribute(MARK + '-drag');
+            if (!win.getAttribute(MARK + '-clamp') && !isFinite(il) && !isFinite(it)) return;
+            const p = __clampPos(win, isFinite(il) ? il : 0, isFinite(it) ? it : 0);
+            win.style.left = p.L + 'px';
+            win.style.top = p.T + 'px';
+            __clampSticky(win, p.L, p.T);
           } catch (_) {}
         };
         const __clampInView = (win) => {
@@ -5756,10 +5771,20 @@ module.exports = function injectTitleBar(ctx) {
               if (e.button !== 0) return;
               if (e.target && e.target.closest && e.target.closest('[role="button"]')) return;
               e.preventDefault(); e.stopPropagation();
-              // v5.4.50：开始拖动前放开夹取（把钉住的视觉位置回写成内联 style，拖动从当前位置起步，不跳）
-              __clampRelease(win);
-              const left0 = parseFloat(win.style.left) || 0;
-              const top0 = parseFloat(win.style.top) || 0;
+              // v5.4.51（用户工单：单击窗体标题栏，窗体不会切换到最前面）：
+              // 飞牛把「激活窗口（置前）」挂在窗口根 div 的原生 mousedown 上（bundle 里 vqe 的
+              // root.addEventListener('mousedown', () => onClick()) → activateTask）；
+              // 自绘栏的 pointerdown 里 preventDefault 会抑制兼容 mousedown，单击标题栏就永远不触发置前。
+              // 这里把 mousedown 补发给窗口根元素，效果等同点到原 header 空白：置前（并按原逻辑重排 zIndex）。
+              try {
+                win.dispatchEvent(new MouseEvent('mousedown', {
+                  bubbles: true, cancelable: true, view: window,
+                  clientX: e.clientX, clientY: e.clientY, button: 0, buttons: 1,
+                }));
+              } catch (_) {}
+              // v5.4.50/52：钉住保持到「真的开始拖」才抬（单击标题栏不抬钉住，免得激活触发的重渲染把窗口写回 132）
+              const left0 = parseFloat(getComputedStyle(win).left) || 0;
+              const top0 = parseFloat(getComputedStyle(win).top) || 0;
               const sx = e.clientX, sy = e.clientY;
               let cx = sx, cy = sy;
               try { bar.setPointerCapture(e.pointerId); } catch (_) {}
@@ -5768,6 +5793,7 @@ module.exports = function injectTitleBar(ctx) {
                 cx = ev.clientX; cy = ev.clientY;
                 const dx = cx - sx, dy = cy - sy;
                 if (!moved && Math.abs(dx) <= 2 && Math.abs(dy) <= 2) return;
+                if (!moved) __clampBeginDrag(win);
                 moved = true;
                 // v4.0.46：与「窗口出现时」共用同一套夹取口径（整窗放得下就整窗不越界）
                 const p = __clampPos(win, left0 + dx, top0 + dy);
@@ -5786,6 +5812,8 @@ module.exports = function injectTitleBar(ctx) {
                   hdr.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: cx, clientY: cy, button: 0 }));
                   document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: cx, clientY: cy, button: 0 }));
                 } catch (_) {}
+                // v5.4.52：松手后按最终位置重新钉住（拖动中临时抬了钉住）
+                __clampEndDrag(win);
               };
               bar.addEventListener('pointermove', onMove);
               bar.addEventListener('pointerup', onUp);

@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.50-blue)
+![version](https://img.shields.io/badge/version-5.4.52-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.50**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.52**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.50-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.52-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,19 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.50（当前）
+### v5.4.52（当前）
+
+用户反馈「程序内打开应用会出现」：单击页内应用窗标题栏（v5.4.50 的实现会在此刻永久摘掉夹取钉住）后，再开/切另一个应用触发飞牛重渲染，窗口被按内部旧几何写回越界坐标（top 132，可用高 756）→ 又跳 16px 再夹回。
+
+- 钉住改为「真开始拖动才临时放开」：`pointerdown` 不再 `__clampRelease`；越过 2px 才开始拖动时 `__clampBeginDrag`（视觉位置写回内联 style + `data-fnos-iw-drag="1"`），clamp 规则加 `:not([data-fnos-iw-drag="1"])`；
+- 松手 `__clampEndDrag` 按最终位置重新钉住（`__clampPos` + `__clampSticky`），拖动起点改读 `getComputedStyle`；
+- 单击标题栏置前（v5.4.51）不受影响，重渲染后坐标为钉住值、不再跳回。
+
+### v5.4.51
+
+- **修复单击窗口标题栏后窗口不切到最前面**：自绘标题栏 `pointerdown` 里 `preventDefault` 抑制了兼容 `mousedown`，而飞牛把「激活窗口」挂在窗口根 div 的原生 `mousedown` 上 → 点标题栏空白处（含图标/标题）永远不触发置前。现在 `pointerdown` 里把 `mousedown` 补发给窗口根元素（等同点到原 header），点一次即置前；镜像按钮/原生按钮路径不变
+
+### v5.4.50
 
 - **修复打开「系统设置」应用后窗口上下抖动**：夹取后的窗口位置改用 CSS 变量 + `!important` 钉住（fnOS 重渲染写回旧坐标也盖不过），挂栏时同步夹一次（首帧前），用户拖动标题栏时放开夹取
   - 根因：fnOS 按自己存的旧几何（top=132）摆窗 → 超出被标题栏缩短的画布 16px → 我方 `__clampInView` 夹到 116；而 `__forceReflow` 派发的 resize 又让 fnOS 重渲染把 inline style 写回 132 → 1.2 秒内 132↔116 来回 3 次

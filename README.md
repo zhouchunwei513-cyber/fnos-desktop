@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.49-blue)
+![version](https://img.shields.io/badge/version-5.4.50-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.49**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.50**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.49-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.50-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,12 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.49（当前）
+### v5.4.50（当前）
+
+- **修复打开「系统设置」应用后窗口上下抖动**：夹取后的窗口位置改用 CSS 变量 + `!important` 钉住（fnOS 重渲染写回旧坐标也盖不过），挂栏时同步夹一次（首帧前），用户拖动标题栏时放开夹取
+  - 根因：fnOS 按自己存的旧几何（top=132）摆窗 → 超出被标题栏缩短的画布 16px → 我方 `__clampInView` 夹到 116；而 `__forceReflow` 派发的 resize 又让 fnOS 重渲染把 inline style 写回 132 → 1.2 秒内 132↔116 来回 3 次
+
+### v5.4.49
 
 - **修复飞牛音乐设置页右上角「关闭(X)」按钮不见**：标题栏注入的「假窗控清理器」把音乐 App 自己那个 44×44 浮动关闭按钮误判成「假窗口控制组」并 `display:none`（根因：计数把 0×0 的液态玻璃 filter `<svg>` 也算进去 → 单按钮 cnt=2）。现改为只数可见后代 + 带 aria-label/title 的单个 button 豁免
 

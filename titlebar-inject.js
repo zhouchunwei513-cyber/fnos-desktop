@@ -5576,7 +5576,13 @@ module.exports = function injectTitleBar(ctx) {
             st.textContent = '[' + MARK + '-hdr="1"]{visibility:hidden!important}'
               + '[' + MARK + '="bar"]{box-sizing:border-box}'
               + '[' + MARK + '="bar"] .fnos-iw-ico:hover{background:rgba(127,127,127,0.18)}'
-              + '[' + MARK + '="bar"] .fnos-iw-ico-close:hover{background:#E81123!important;color:#fff!important}';
+              + '[' + MARK + '="bar"] .fnos-iw-ico-close:hover{background:#E81123!important;color:#fff!important}'
+              // v5.4.50（用户反馈：打开系统设置窗口上下抖动）：
+              // 夹取后的位置用 CSS 变量 + !important 钉住——飞牛会按自己的内部状态（localStorage UserSettings）
+              // 在内联 style 里把旧坐标写回来（如 top:132），只写内联 style 会被它下一次重渲染盖掉；
+              // 放大/全屏时飞牛给窗口加 !inset-0 / !inset-y-0，这里排除掉，别跟它的最大化打架。
+              + '[' + MARK + '-clamp="1"]:not([class*="!inset-0"]):not([class*="!inset-y-0"])'
+              + '{top:var(--fnos-iw-clamp-top)!important;left:var(--fnos-iw-clamp-left)!important}';
             (document.head || document.documentElement).appendChild(st);
           }
         } catch (_) {}
@@ -5614,17 +5620,47 @@ module.exports = function injectTitleBar(ctx) {
           } catch (_) {}
           return { L, T };
         };
+        // v5.4.50：夹取结果「钉住」——把夹到的坐标写成元素上的 CSS 变量 + 标记属性，
+        // 重渲染时飞牛写回内联 style 也盖不过 !important 规则；用户拖动窗口时再放开（见 __clampRelease）。
+        const __clampSticky = (win, L, T) => {
+          try {
+            win.style.setProperty('--fnos-iw-clamp-left', L + 'px');
+            win.style.setProperty('--fnos-iw-clamp-top', T + 'px');
+            win.setAttribute(MARK + '-clamp', '1');
+          } catch (_) {}
+        };
+        const __clampRelease = (win) => {
+          try {
+            if (!win || win.getAttribute(MARK + '-clamp') !== '1') return;
+            const cs = getComputedStyle(win);
+            const cl = parseFloat(cs.left), ct = parseFloat(cs.top);
+            if (isFinite(cl)) win.style.left = Math.round(cl) + 'px';
+            if (isFinite(ct)) win.style.top = Math.round(ct) + 'px';
+            win.removeAttribute(MARK + '-clamp');
+          } catch (_) {}
+        };
         const __clampInView = (win) => {
           try {
             if (!win || win.getAttribute(MARK) !== '1') return false;
-            const curL = parseFloat(win.style.left);
-            const curT = parseFloat(win.style.top);
+            // v5.4.50：以「屏幕上实际的位置」为准（钉住后内联 style 可能又被打回旧值，但看着是夹后的位置）
+            let curL = parseFloat(win.style.left);
+            let curT = parseFloat(win.style.top);
+            try {
+              const cs = getComputedStyle(win);
+              const cl = parseFloat(cs.left), ct = parseFloat(cs.top);
+              if (isFinite(cl)) curL = cl;
+              if (isFinite(ct)) curT = ct;
+            } catch (_) {}
             const L0 = isFinite(curL) ? curL : (win.offsetLeft || 0);
             const T0 = isFinite(curT) ? curT : (win.offsetTop || 0);
             const { L, T } = __clampPos(win, L0, T0);
-            if (L === Math.round(L0) && T === Math.round(T0)) return false;
+            if (L === Math.round(L0) && T === Math.round(T0)) {
+              if (win.getAttribute(MARK + '-clamp') === '1') __clampSticky(win, L, T);
+              return false;
+            }
             win.style.left = L + 'px';
             win.style.top = T + 'px';
+            __clampSticky(win, L, T);
             try { ipcRenderer.send('fnos:media-log', { stage: 'inpage.clamp', from: Math.round(L0) + ',' + Math.round(T0), to: L + ',' + T }); } catch (_) {}
             return true;
           } catch (_) { return false; }
@@ -5720,6 +5756,8 @@ module.exports = function injectTitleBar(ctx) {
               if (e.button !== 0) return;
               if (e.target && e.target.closest && e.target.closest('[role="button"]')) return;
               e.preventDefault(); e.stopPropagation();
+              // v5.4.50：开始拖动前放开夹取（把钉住的视觉位置回写成内联 style，拖动从当前位置起步，不跳）
+              __clampRelease(win);
               const left0 = parseFloat(win.style.left) || 0;
               const top0 = parseFloat(win.style.top) || 0;
               const sx = e.clientX, sy = e.clientY;
@@ -5800,6 +5838,8 @@ module.exports = function injectTitleBar(ctx) {
               [0, 60, 220, 700].forEach((ms) => setTimeout(__forceReflow, ms));
             } catch (_) {}
             try { ipcRenderer.send('fnos:media-log', { stage: 'inpage.bar', title: String(bar.textContent || '').slice(0, 24) }); } catch (_) {}
+            // v5.4.50：挂上栏就同步夹一次（在首帧绘制前），别让窗口先按旧坐标（如 top:132）画出来再跳
+            try { __clampInView(win); } catch (_) {}
             // v4.0.46：窗口出现时若被摆到可视区外（飞牛的默认摆放会这样），夹回可视区。
             // 打开动画/布局要几帧才稳定，分两档补夹（只越界才动）。
             try {

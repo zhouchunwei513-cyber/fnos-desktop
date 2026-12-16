@@ -1,3 +1,20 @@
+## 5.4.50（2026-12-16）
+
+用户工单：**打开「系统设置」应用后，窗口上下抖动**（录屏 22s：窗口出现 → 上下弹 3 次 → 消失 → 反复）。
+
+- 根因（单位机 CDP 页内仪器化实测，`fnos-diag.log` 的 `inpage.bar` / `ball.resize` / `inpage.clamp` 也吻合）：
+  - 主窗被注入自绘标题栏后，页面可用画布高 795 → 756（body `transform:translateY(bar)` + `height:calc(100vh - bar)`）；
+  - fnOS 桌面「系统设置」窗按 localStorage `UserSettings1000` 里存的旧几何 `trim.setting {pageX:120.5, pageY:132}` 摆放 → 132+640=772 > 756，超底 16px；
+  - v4.0.46 的 `__clampInView` 在挂载后按 [120,500,1200]ms 夹回 top=116；而 v4.0.71 的 `__forceReflow` 在 [0,60,220,700]ms 派发 window resize → fnOS 的 resize 监听 setState 重渲染，按内部状态把 inline style 又写回 top=132 → 120ms 夹 116 → 220ms 打回 132 → 500ms 夹 116 → 700ms 打回 132 → 1200ms 夹 116，**1.2 秒内 132↔116 来回 3 次** = 用户看到的「上下抖动」。
+  - 实测时间线（attach 为 t0）：+0ms top 132（fnOS 首渲染）→ +127ms 116（clamp）→ +234ms 132（resize 重渲染）→ +506ms 116 → +712ms 132 → +1206ms 116 → 稳定；localStorage 被 fnOS 以 132 回写（堆栈 Storage.setItem ← m ← BA.n.current ← Object.current）。
+- 修复（`titlebar-inject.js` 页内窗管理 `__watchInPageWindows`）：
+  1. 夹取结果**钉住**：夹完把坐标写成元素 CSS 变量 `--fnos-iw-clamp-left/top` + 属性 `data-fnos-iw-clamp="1"`，`#fnos-iw-css` 增加 `[data-fnos-iw-clamp="1"]:not([class*="!inset-0"]):not([class*="!inset-y-0"]){top:var(--fnos-iw-clamp-top)!important;left:var(--fnos-iw-clamp-left)!important}` → fnOS 重渲染写回 inline style 也盖不过；排除其最大化/全屏类，不干扰最大化；
+  2. `__clampInView` 改为以 `getComputedStyle` 的**实际位置**为准（避免钉住后读到被写回的内联旧值）；
+  3. `__attach` 挂上栏就**同步夹一次**（首帧前，窗口不再先按 132 画出来再跳）；
+  4. 自绘标题栏 `pointerdown` 拖动前 `__clampRelease(win)`（把钉住的视觉位置回写内联 style 再放开），拖动行为不变。
+- 影响面：只影响主窗页内窗（飞牛桌面里的应用窗）的越界夹取；拖动 / 最大化 / 其它窗口逻辑不变。
+- 验证（单位机热部署 + CDP 实测）：打开系统设置，MutationObserver 记录到 inline style 仍被 fnOS 写回 132px 但 computed top 恒 116px（rect y=156），首帧后无任何可见跳动；CDP 真实鼠标拖动标题栏，clamp 被释放、窗口正常移动（left 121→133 顶到右界），无回弹。
+
 ## 5.4.49（2026-12-15）
 
 用户工单：飞牛音乐点右上角「设置」齿轮后，**设置页右上角的关闭（X）按钮不见了**（48 版本开始注意到；浏览器里同一页面 X 正常）。
@@ -1448,4 +1465,3 @@ v5.3.1/v5.3.2 把模块应用做成「主窗里点一下」，窗口里先是飞
 - 修法：`setWindowOpenHandler` 里非 NAS 主机的 http(s) 地址由 `shell.openExternal` 改为
   `createAppWindow(url, { source: 'external' })`（失败才回退浏览器）；
 - 日志 `nav.external.window`。
-

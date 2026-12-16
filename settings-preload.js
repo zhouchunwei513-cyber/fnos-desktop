@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('fnosSettings', {
       hideAppOnClose: typeof opts?.hideAppOnClose === 'boolean' ? opts.hideAppOnClose : undefined,
       // v5.4.53（用户需求：偏好设置里设窗口比例）：主窗比例 / 应用窗比例 / 应用窗拖动锁比例。
       // 白名单必须逐个放行（历史上 v3.0.27 / v3.0.70 / v5.4.47 都栽在漏字段上）。
-      windowRatio: ['default', 'free', '16:9', '16:10', '4:3', '21:9'].includes(opts?.windowRatio) ? opts.windowRatio : undefined,
+      windowRatio: ['free', '16:9', '16:10', '4:3', '21:9'].includes(opts?.windowRatio) ? opts.windowRatio : undefined, // v5.4.54：去掉 default(900:553)
       appWindowRatio: ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(opts?.appWindowRatio) ? opts.appWindowRatio : undefined,
       appWindowLockRatio: typeof opts?.appWindowLockRatio === 'boolean' ? opts.appWindowLockRatio : undefined,
       // v4.0.31（用户需求 2）：悬浮球外观。和 v3.0.70 四角、v3.0.23 悬浮球开关同款坑 ——

@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.53-blue)
+![version](https://img.shields.io/badge/version-5.4.54-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.53**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.54**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.53-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.54-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,11 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.53（当前）
+### v5.4.54（当前）
+
+- **窗口比例**：主程序窗口比例下拉去掉「默认 900:553」，只保留 16:9 / 16:10 / 4:3 / 21:9 / 自由（不锁定）；旧配置中的 default 自动迁移为自由
+
+### v5.4.53
 
 - **新增「窗口比例」设置（偏好设置 → 界面）**：主程序窗口可选 默认(900:553) / 16:9 / 16:10 / 4:3 / 21:9 / 自由；应用窗口可选 跟随默认 / 跟随主窗口 / 16:9 / 16:10 / 4:3 / 21:9 / 自由，并可勾选「拖动边框时锁定应用窗口比例」；主窗口保存后立即生效，应用窗口下次打开生效
 

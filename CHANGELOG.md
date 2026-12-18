@@ -1,3 +1,25 @@
+## 5.4.59（2026-12-18）
+
+- 修（配合微信助手侧车 v5.9，用户 m00797 截图）：微信「发送文件」失败的真正原因是侧车点空了发送文件按钮（硬编码坐标），但 `/api/send` 失败回 502，`classifyFailure` 一律翻成「微信容器未运行或未就绪（HTTP 502）」，把真原因盖住。
+  - `sendFiles`：`/api/send` 失败时优先取侧车回执的 `job.msg` 作 err；
+  - `classifyFailure`：新增 `phase === 'send' && st === 502 && raw` 分支 → err = 「微信没有完成发送：<侧车原因>」+ hint = 「请确认微信已登录、窗口在前台并打开了一个聊天，然后再点一次重试。」，不再误报容器未运行；无 raw 时仍走原 502 分支。
+
+## 5.4.58（2026-12-17）
+- 按交叉审核第 2 轮缺陷整改：pick 兜底恢复（桥未建时 2.5s 后出卡片）、reveal-file 归因、apiGet 超时、pickTick in-flight 保护。
+
+## 5.4.57（2026-12-17）
+- 第 1 轮审核缺陷整改：pollPickFile 改走真 /api/pick、open-file 失败可见、pick 卡片四态、拖出失败显示 err/hint、ensureBridge await、progress ttl 对齐、面板自动刷新。
+
+## 5.4.56（2026-12-17）
+
+微信（飞牛版）v5.7 文件收发与进度（小美）：
+
+- 上行发送：`wechat-bridge.js` `sendFiles` 改流式 multipart 上传（`uploadFileStream`，字节级进度、不把整个文件读进内存）；`wechat:xfers` 覆盖 uploading / uploaded / sent / failed 全阶段；`pollPickFile` 补本机文件框 `pick/dialog` 与取消 `pick/canceled`。
+- 下行文件：`pollHandoff` 记录侧车存活/失败、失败分级并补打开失败通知；`openPath` 修复吞掉 `shell.openPath` 错误文案的问题，新增 `explainOpenError`（无关联程序 / 权限 / 不存在 → 可读原因 + 下一步建议）；`saveAs` / `fetchExport` / `fetchMsgFile` / `saveBubble` / `listBubbles` / `listTransfers` / `listLocal` 统一补 `err + hint + level`；新增 `pickBubbleHit` 便于自测。
+- 反馈（FR-F 进度）：`classifyFailure` 统一把网络/容器/桥/超限/权限/找不到/IO/无关联程序/未知分级翻译成中文原因 + 下一步建议；`main.js` `wechat:drop` 无桥或失败不再静默（发失败事件 + 系统通知）；`drag-out` 失败带原因建议 + 通知；新增 `wechat:bridge-status` IPC / `bridgeStatus()`（含桥状态、clipboardMode、最近传输事件环 `recentXfers`），`preload.js` 暴露 `fnosWechat.bridgeStatus()`。
+- 自测：`work/wx54/mei-v57-selftest.js`（进程内 mock 侧车）PASS=69 FAIL=0；`node --check` 三文件通过。
+- 未改：`fnos-drop.js` 卡片映射/面板 UI（小欧 FR-F）、原生 `startDrag` 落点。
+
 ## 5.4.55（2026-12-16）
 
 新增（用户要求）：**主程序窗口比例下拉加入「默认 · 记住上次」选项**（与「应用窗口比例」的默认项同名同义）。

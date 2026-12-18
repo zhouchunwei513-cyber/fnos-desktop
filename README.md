@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.55-blue)
+![version](https://img.shields.io/badge/version-5.4.59-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.55**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.59**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.55-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.59-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,23 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.55（当前）
+### v5.4.59（当前）
+
+- **微信助手（飞牛版）发送失败提示更准确**：`/api/send` 失败时优先展示侧车回传的真实原因；`classifyFailure` 新增「微信没有完成发送：<原因>」分支，不再把 502 一律误报成「微信容器未运行或未就绪」
+
+### v5.4.58
+
+- 微信助手交叉审核第 2 轮整改：pick 兜底恢复（桥未建时 2.5s 后出卡片）、reveal-file 归因、apiGet 超时、pickTick in-flight 保护
+
+### v5.4.57
+
+- 微信助手第 1 轮审核整改：pollPickFile 改走真 `/api/pick`、open-file 失败可见、pick 卡片四态、拖出失败显示 err/hint、ensureBridge await、面板自动刷新
+
+### v5.4.56
+
+- **微信（飞牛版）文件收发与进度**：发送文件改流式上传（字节级进度）；下行文件保存/打开失败给出可读原因 + 下一步建议；新增 `bridgeStatus()`；拖放失败不再静默（系统通知）
+
+### v5.4.55
 
 - **主窗口比例**：下拉加入「默认 · 记住上次」（默认项，不强制比例、沿用上次窗口大小）；选项：默认 · 记住上次 / 宽屏 16:9 / 黄金 16:10 / 经典 4:3 / 超宽 21:9 / 自由 · 不锁定
 

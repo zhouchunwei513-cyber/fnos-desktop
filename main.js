@@ -13857,6 +13857,28 @@ function __wechatFindWin() {
   } catch (_) {}
   return null;
 }
+// v5.8（D6）：startFor 是异步的（discover 最多 ~1s）。缓存 in-flight promise，
+// 让首次拖入/粘贴等走 __wechatBridgeGet 的调用方 await 它，不再在 discover 窗口内误报「微信窗口没打开」。
+let __wxEnsureInflight = null;
+function __wxStartBridge(w) {
+  const br = require('./wechat-bridge.js');
+  const u = String((w && w.webContents && w.webContents.getURL()) || '');
+  const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
+  if (!m) return null;
+  try { __wxAttachPasteKey(w.webContents); } catch (_) {}   // v5.6：兜底挂钩 Ctrl+V，不依赖 preload-ready
+  let p = null;
+  try { p = br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 }); } catch (_) { p = null; }
+  if (p && typeof p.then === 'function') {
+    const inflight = Promise.resolve(p).then((b) => {
+      try { if (b && br.startAliveHeartbeat) br.startAliveHeartbeat(); } catch (_) {} // v5.7（小欧）：心跳文件，WxAssist 检测后让位
+      return b || null;
+    }).catch(() => null).finally(() => { if (__wxEnsureInflight === inflight) __wxEnsureInflight = null; });
+    __wxEnsureInflight = inflight;
+    return inflight;
+  }
+  try { br.startAliveHeartbeat && br.startAliveHeartbeat(); } catch (_) {}
+  return br.anyBridge();
+}
 function __wechatEnsureBridge() {
   try {
     const br = require('./wechat-bridge.js');
@@ -13864,18 +13886,67 @@ function __wechatEnsureBridge() {
     if (has) return has;
     const w = __wechatFindWin();
     if (!w) return null;
-    const u = String(w.webContents.getURL() || '');
-    const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
-    if (!m) return null;
-    br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 });
-    return br.anyBridge();
+    const r = __wxStartBridge(w);
+    if (r && typeof r.then === 'function') return br.anyBridge();   // 正在启动中；要等结果请用 __wechatBridgeGet()
+    return r;
   } catch (_) {
     return null;
   }
 }
 // —— v5.4.7：远端微信「另存为」→ 本机资源管理器 ——
+// v5.6：取文件下载带流式进度（fetchExport 内发 wechat:xfers），下载失败有限重试 3 次，
+//       不再把失败项当成功静默 exportDone；异常路径也补发失败事件。
 const __wxExportSeen = new Set();
+const __wxExportFails = new Map();
 let __wxExportBusy = false;
+function __wxXfers(win, payload) {
+  try { require('./wechat-bridge.js').sendXfers(win || null, payload); } catch (_) {}
+}
+// v5.7（小美）：失败分级复用 wechat-bridge 的 classifyFailure（文案与建议统一）
+function __wxClassifyFail(phase, info) {
+  try { return require('./wechat-bridge.js').classifyFailure(phase, info || {}); }
+  catch (_) {
+    return { level: 'unknown', err: String((info && (info.err || info.reason)) || '操作失败'), hint: '请稍后重试。' };
+  }
+}
+// v5.6：本机关联程序打开文件（卡片/本机菜单/列表）统一发进度与结果回执，失败弹通知
+function __wxOpenLocal(p, win, via) {
+  const abs = String(p || '');
+  if (!abs) {
+    const e0 = { ok: false, err: '没有选择要打开的文件（路径为空）', hint: '请先在列表里选中文件再点「打开」。', level: 'unknown' };
+    __wxXfers(win, { kind: 'open', via: via || 'local', name: '', pct: 0, phase: 'failed', err: e0.err, hint: e0.hint, level: e0.level });
+    __wxNotify('飞牛版微信', '打开文件失败：没有选择文件');
+    return Promise.resolve(e0);
+  }
+  const nm = path.basename(abs);
+  const id = 'open-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5);
+  __wxXfers(win, { id, kind: 'open', via: via || 'local', name: nm, pct: 0, phase: 'start' });
+  // v5.8（D2）：返回 {ok, err, hint, level}，供 wechat:open-file IPC 回给页面显示失败原因
+  return Promise.resolve()
+    .then(() => require('./wechat-bridge.js').openPath(abs))
+    .then((r) => {
+      const ok = !!(r && r.ok);
+      const out = ok ? { ok: true } : {
+        ok: false,
+        err: String((r && r.err) || 'open-failed'),
+        hint: String((r && r.hint) || ''),
+        level: String((r && r.level) || 'unknown'),
+      };
+      __wxXfers(win, {
+        id, kind: 'open', via: via || 'local', name: nm, pct: ok ? 100 : 0,
+        phase: ok ? 'done' : 'failed', finished: ok,
+        err: out.err || '', hint: out.hint || '', level: out.level || '',
+      });
+      if (!ok) __wxNotify('飞牛版微信', '打开文件失败：' + out.err.slice(0, 120) + (out.hint ? '。' + out.hint : ''));
+      return out;
+    })
+    .catch((e) => {
+      const c = __wxClassifyFail('open', { err: String((e && e.message) || e) });
+      __wxXfers(win, { id, kind: 'open', via: via || 'local', name: nm, pct: 0, phase: 'failed', err: c.err, hint: c.hint, level: c.level });
+      __wxNotify('飞牛版微信', '打开文件失败：' + c.err.slice(0, 120) + '。' + c.hint);
+      return { ok: false, err: c.err, hint: c.hint, level: c.level };
+    });
+}
 function __wxExportPollStart() {
   if (__wxExportPollStart.__on) return;
   __wxExportPollStart.__on = true;
@@ -13884,7 +13955,7 @@ function __wxExportPollStart() {
     const w = __wechatFindWin();
     if (!w || w.isDestroyed()) return;
     let br = null;
-    try { br = __wechatEnsureBridge(); } catch (_) { br = null; }
+    try { br = (await __wechatBridgeGet()).br; } catch (_) { br = null; }
     if (!br) return;
     __wxExportBusy = true;
     try {
@@ -13893,25 +13964,51 @@ function __wxExportPollStart() {
       for (const it of (r.items || [])) {
         const id = String(it.id || it.name || '');
         if (!id || __wxExportSeen.has(id)) continue;
-        if (__wxExportSeen.size > 200) __wxExportSeen.clear();
-        __wxExportSeen.add(id);
         try { __wxLog('info', 'save.dlq', { name: it.name, size: it.size }); } catch (_) {}
         let res = null;
         let tmp = null;
+        let fetchOk = false;
         try {
-          const fd = await bm.fetchExport(id, it.name);
+          const fd = await bm.fetchExport(id, it.name, w);
           if (fd && fd.ok) {
+            fetchOk = true;
             tmp = fd.path;
             res = await bm.saveAs(tmp, w);
           } else {
-            res = { ok: false, reason: (fd && fd.reason) || 'fetch-failed' };
+            res = { ok: false, reason: (fd && fd.reason) || 'fetch-failed', hint: (fd && fd.hint) || '', level: (fd && fd.level) || '' };
           }
-        } catch (_) { res = null; }
+        } catch (e) {
+          const c = __wxClassifyFail('download', { err: String((e && e.message) || e) });
+          res = { ok: false, reason: c.err, hint: c.hint, level: c.level };
+          __wxXfers(w, { id: 'export-' + id, kind: 'download', via: 'export', name: String(it.name || ''), pct: 0, phase: 'failed', err: c.err, hint: c.hint, level: c.level });
+        }
         if (tmp) { try { require('fs').unlinkSync(tmp); } catch (_) {} }
+        const canceled = !!(res && res.canceled);
+        const ok = !!(res && res.ok);
+        if (!ok && !canceled && !fetchOk) {
+          // 取文件失败（网络/侧车 404）：最多重试 3 次再放弃，避免队列里的文件被静默吞掉
+          const n = (__wxExportFails.get(id) || 0) + 1;
+          __wxExportFails.set(id, n);
+          if (n < 3) {
+            try { __wxLog('warn', 'save.dlq-retry', { name: it.name, attempt: n, reason: (res && res.reason) || '' }); } catch (_) {}
+            continue;
+          }
+        }
+        __wxExportFails.delete(id);
+        __wxExportSeen.add(id);
+        if (__wxExportSeen.size > 200) __wxExportSeen.clear();
         try { await bm.exportDone(id); } catch (_) {}
-        try { __wxLog('info', 'save.dlq-done', { name: it.name, ok: !!(res && res.ok), canceled: !!(res && res.canceled) }); } catch (_) {}
+        if (canceled) {
+          try { __wxNotify('飞牛版微信', '已取消另存为：' + String(it.name || '')); } catch (_) {}
+        } else if (!ok) {
+          const why = String((res && res.reason) || '未知原因').slice(0, 120);
+          const hint = String((res && res.hint) || '');
+          try { __wxNotify('飞牛版微信', '另存为失败：' + why + (hint ? '。' + hint : '')); } catch (_) {}
+        }
+        try { __wxLog('info', 'save.dlq-done', { name: it.name, ok, canceled, reason: (res && res.reason) || '' }); } catch (_) {}
       }
-    } catch (_) {
+    } catch (e) {
+      try { __wxLog('warn', 'save.poll-err', { err: String((e && e.message) || e) }); } catch (_) {}
     } finally {
       __wxExportBusy = false;
     }
@@ -13999,7 +14096,15 @@ try {
     try { BrowserWindow.fromWebContents(evt.sender).close(); } catch (_) {}
   });
   ipcMain.on('wxcard:open', (evt, p) => {
-    try { const abs = __wxResolveDragPath(p); if (abs) require('./wechat-bridge.js').openPath(abs); } catch (_) {}
+    try {
+      const abs = __wxResolveDragPath(p);
+      if (abs) {
+        let w2 = null;
+        try { w2 = __wechatFindWin(); } catch (_) {}
+        if (!w2) { try { w2 = BrowserWindow.fromWebContents(evt.sender); } catch (_) {} }
+        __wxOpenLocal(abs, w2, 'card');
+      }
+    } catch (_) {}
   });
   ipcMain.on('wxcard:close', (evt) => {
     try { BrowserWindow.fromWebContents(evt.sender).close(); } catch (_) {}
@@ -14018,6 +14123,7 @@ function __wxAttachPasteKey(wc) {
     wc.on('before-input-event', (ev, input) => {
       try {
         if (!input || input.type !== 'keyDown') return;
+        if (input.isAutoRepeat) return;   // v5.6：长按连发不重复粘
         if (!(input.control || input.meta)) return;
         if (input.alt || input.shift) return;
         if (String(input.key || '').toLowerCase() !== 'v') return;
@@ -14037,29 +14143,52 @@ try {
   ipcMain.on('wechat:preload-ready', (e, href, argv) => {
     try { require('./logger.js').log('info', 'wechat', 'preload.ready', { params: { href: String(href || '').slice(0, 120), argv: String(argv || '').slice(0, 200) } }, __RUN_MODE); } catch (_) {}
     try {
-      // 只有微信窗（Selkies :608x）才接管 Ctrl+V，别把主窗的普通粘贴也劫走
-      if (/:608\d\//.test(String(href || '')) || /wechat|微信/i.test(String(href || ''))) __wxAttachPasteKey(e.sender);
+      // 只有微信窗（Selkies :608x / --fnos-wechat）才接管 Ctrl+V，别把主窗的普通粘贴也劫走
+      if (/:608\d\//.test(String(href || '')) || /wechat|微信/i.test(String(href || '')) || /--fnos-wechat\b/.test(String(argv || ''))) __wxAttachPasteKey(e.sender);
     } catch (_) {}
   });
   ipcMain.on('wechat:dbg', (e, d) => {
     try { require('./logger.js').log('info', 'wechat', 'drag.dbg', { params: d || {} }, __RUN_MODE); } catch (_) {}
   });
   ipcMain.on('wechat:drop', (evt, paths) => {
-    try {
+    Promise.resolve().then(async () => {
       const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
       if (!list.length) return;
       require('./logger.js').log('info', 'wechat', 'drop.files', { params: { count: list.length, first: String(list[0]).slice(0, 160) } }, __RUN_MODE);
-      const br = __wechatEnsureBridge();
-      if (br) br.sendFiles(list).catch(() => {});
-    } catch (_) {}
+      let w = null;
+      try { w = BrowserWindow.fromWebContents(evt.sender) || __wechatFindWin(); } catch (_) {}
+      // v5.8（D6）：首次拖入 await startFor/discover，避免竞态误报「微信窗口没打开」；原因按真实情况给
+      const bg = await __wechatBridgeGet();
+      const br = bg.br;
+      if (!br) {
+        const c = __wxBridgeFail(bg.reason, 'upload');
+        const nm0 = path.basename(String(list[0]));
+        __wxXfers(w, { kind: 'upload', name: nm0, index: 1, count: list.length, pct: 0, phase: 'failed', err: c.err, hint: c.hint, level: c.level });
+        __wxNotify('飞牛版微信 · 发送文件失败', c.err + '。' + c.hint);
+        try { require('./logger.js').log('warn', 'wechat', 'drop.no-bridge', { params: { count: list.length, reason: bg.reason } }, __RUN_MODE); } catch (_) {}
+        return;
+      }
+      try {
+        const r = await br.sendFiles(list);
+        try { require('./logger.js').log((r && r.ok) ? 'info' : 'warn', 'wechat', 'drop.result', { params: { ok: !!(r && r.ok), uploaded: (r && r.uploaded) || [], failed: (r && r.failed) || [] } }, __RUN_MODE); } catch (_) {}
+      } catch (e) {
+        const c = __wxClassifyFail('upload', { err: String((e && e.message) || e) });
+        const nm0 = path.basename(String(list[0]));
+        __wxXfers(w, { kind: 'upload', name: nm0, index: 1, count: list.length, pct: 0, phase: 'failed', err: c.err, hint: c.hint, level: c.level });
+        __wxNotify('飞牛版微信 · 发送文件失败', c.err + '。' + c.hint);
+      }
+    }).catch((e) => {
+      try { require('./logger.js').log('warn', 'wechat', 'drop.throw', { params: { err: String((e && e.message) || e) } }, __RUN_MODE); } catch (_) {}
+    });
   });
 } catch (_) {}
 
 async function __wechatMenuSend() {
-  const br = __wechatEnsureBridge();
+  const bg = await __wechatBridgeGet();
+  const br = bg.br;
   if (!br) {
     try {
-      await dialog.showMessageBox({ type: 'info', message: '请先在飞牛桌面里打开「微信」', detail: '微信窗口打开后，这个菜单才能把本机文件发到微信里。', buttons: ['知道了'] });
+      await dialog.showMessageBox({ type: 'info', message: '无法发送文件到微信', detail: __wxBridgeReasonText(bg.reason), buttons: ['知道了'] });
     } catch (_) {}
     return;
   }
@@ -14077,19 +14206,26 @@ async function __wechatMenuSend() {
   }
 }
 async function __wechatMenuRestore() {
-  const br = __wechatEnsureBridge();
+  const bg = await __wechatBridgeGet();
+  const br = bg.br;
   if (!br) {
-    try { await dialog.showMessageBox({ type: 'info', message: '请先在飞牛桌面里打开「微信」', buttons: ['知道了'] }); } catch (_) {}
+    try { await dialog.showMessageBox({ type: 'info', message: '无法恢复微信窗口', detail: __wxBridgeReasonText(bg.reason), buttons: ['知道了'] }); } catch (_) {}
     return;
   }
   try { await br.restoreWindows(); } catch (_) {}
 }
 async function __wechatMenuOpenDir() {
   try {
-    const dir = path.join(app.getPath('downloads'), '微信助手');
+    // v5.7：走配置里的中转目录（面板可改），不再写死 downloads/微信助手
+    let dir = '';
+    try { dir = require('./wechat-bridge.js').getConfig().relayDir || ''; } catch (_) {}
+    if (!dir) dir = path.join(app.getPath('downloads'), '微信助手');
     fs.mkdirSync(dir, { recursive: true });
-    await shell.openPath(dir);
-  } catch (_) {}
+    const err = await shell.openPath(dir);
+    if (err) __wxNotify('飞牛版微信', '打开中转目录失败：' + String(err).slice(0, 100));
+  } catch (e) {
+    __wxNotify('飞牛版微信', '打开中转目录失败：' + String((e && e.message) || e).slice(0, 100));
+  }
 }
 
 // ============================ v5.4：微信剪贴板上行 / 右键菜单 / 另存为 ============================
@@ -14100,21 +14236,79 @@ async function __wechatMenuOpenDir() {
 // 侧车未升级（/api/clip/text 404）时文字回退为「页面原生粘贴」：通知 preload 放过这一次按键，
 // 再给 webContents 注入 Ctrl+V —— 保证 Selkies 转发到远端的旧通路仍然可用。
 const __WX_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
+// v5.7（小劳）：剪贴板上行 20MB 上限（与 wechat-bridge.js MAX_CLIP_BYTES 对齐，FR-C8）
+const __WX_MAX_CLIP_BYTES = 20 * 1024 * 1024;
 
-/** 取桥（await 版）：首次粘贴时桥可能还没 startFor 完，等一下再拿 */
-async function __wechatBridgeAsync() {
+/** v5.7：转移贴板失败原因 → 中文可读原因 + 下一步建议（复用 bridge 的 describeClipReason） */
+function __wxClipReason(code) {
+  try {
+    const m = require('./wechat-bridge.js');
+    if (m && typeof m.describeClipReason === 'function') return m.describeClipReason(code);
+  } catch (_) {}
+  return String(code == null ? '' : code) || '未知原因';
+}
+
+/** v5.7：桥获取失败原因 → 可读中文（区分 没开微信窗 / 页面没加载完 / 容器没起 / 异常） */
+function __wxBridgeReasonText(reason) {
+  const k = String(reason || '');
+  if (k === 'no-window') return '未找到微信窗口：请先在飞牛桌面里打开「微信」，再按 Ctrl+V';
+  if (k === 'bad-url') return '微信窗口还没加载完成（地址不是微信页面）：请等 2 秒后再试';
+  if (k === 'container-down') return '连不上微信容器（NAS 6082 无响应）：请确认 NAS 上的微信容器正在运行，再重试';
+  if (k === 'error') return '连接微信容器时出错：请稍后重试，或检查 NAS 与 Tailscale 连接';
+  return '请先在飞牛桌面里打开「微信」窗口，再重试';
+}
+
+/** 取桥（带原因版）：首次粘贴时桥可能还没 startFor 完，等一下再拿。
+ *  @returns {Promise<{br:object|null, reason:''|'no-window'|'bad-url'|'container-down'|'error'}>} */
+/** v5.8（D6）：桥获取失败原因 → 统一 {err,hint,level}（不再把「容器没起」误报成「微信窗口没打开」） */
+function __wxBridgeFail(reason, phase) {
+  const k = String(reason || '');
+  if (k === 'no-window') return __wxClassifyFail(phase || 'upload', { reason: 'no-window' });
+  if (k === 'container-down') {
+    return { level: 'container', err: '连不上微信容器（NAS 6082 无响应）', hint: '请确认 NAS 在线、Tailscale 已连接，并在飞牛应用中心确认「微信」容器已启动后重试。' };
+  }
+  if (k === 'bad-url') {
+    return { level: 'unknown', err: '微信窗口还没加载完成（地址不是微信页面）', hint: '请等 2 秒后再试；若一直如此，请关闭并重新打开「微信」窗口。' };
+  }
+  return __wxClassifyFail(phase || 'upload', { err: __wxBridgeReasonText(k) });
+}
+
+async function __wechatBridgeGet() {
   try {
     const br = require('./wechat-bridge.js');
     const has = br.anyBridge();
-    if (has) return has;
+    if (has) return { br: has, reason: '' };
     const w = __wechatFindWin();
-    if (!w) return null;
+    if (!w) return { br: null, reason: 'no-window' };
     const u = String(w.webContents.getURL() || '');
     const m = /^https?:\/\/([^\/:]+):(\d{4,5})\//i.exec(u);
-    if (!m) return null;
-    const started = await br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 });
-    return started || br.anyBridge();
-  } catch (_) { return null; }
+    if (!m) return { br: null, reason: 'bad-url' };
+    let started = null;
+    let tried = false;
+    // 复用 __wechatEnsureBridge 发起的 in-flight startFor（切片式自测里这两个符号不存在 → 回退直接 startFor）
+    if (typeof __wxEnsureInflight !== 'undefined' && __wxEnsureInflight) {
+      tried = true;
+      try { started = await __wxEnsureInflight; } catch (_) { started = null; }
+    }
+    if (!tried && typeof __wxStartBridge === 'function') {
+      tried = true;
+      try { started = await __wxStartBridge(w); } catch (_) { started = null; }
+    }
+    if (!tried) {
+      try { started = await br.startFor(w, m[1], { apiPort: Number((loadSettings() || {}).wechatApiPort) || 0 }); } catch (_) { started = null; }
+    }
+    const got = started || br.anyBridge();
+    if (got) return { br: got, reason: '' };
+    return { br: null, reason: 'container-down' };
+  } catch (e) {
+    __wxLog('warn', 'bridge.get-throw', { err: String((e && e.message) || e) });
+    return { br: null, reason: 'error' };
+  }
+}
+
+/** 取桥（await 版，兼容旧调用）：失败返回 null */
+async function __wechatBridgeAsync() {
+  try { return (await __wechatBridgeGet()).br; } catch (_) { return null; }
 }
 
 function __wxLog(level, msg, params) {
@@ -14137,7 +14331,7 @@ function __wxNotify(title, body, onClick) {
 // 版本事实：Electron 44(clipboard) 只有 has/read/readText/write/writeText，全部返回 Promise，
 // 没有 readBuffer / availableFormats / readImage / writeImage。
 // 旧同步写法拿到的是 Promise 对象：文字上行曾把 "[object Promise]" 发进微信，文件检测恒为空。
-const __WX_CLIP_IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|bmp|webp)$/i;
+const __WX_CLIP_IMAGE_MIME_RE = /image\/(?:png|jpe?g|bmp|webp)(?:["'\s;]|$)/i;
 
 function __wxPushPath(out, p) {
   const t = String(p == null ? '' : p).replace(/\u0000/g, '').replace(/\uFFFD/g, '').trim();
@@ -14189,7 +14383,7 @@ async function __wxClipState() {
     }
     // 文件兜底：text/uri-list
     if (!st.files.length) {
-      const tu = types.find((t) => /^text\/uri-list$/i.test(String(t)));
+      const tu = types.find((t) => /uri-list/i.test(String(t)));
       if (tu) {
         try {
           const blob = await it.getType(tu);
@@ -14207,7 +14401,7 @@ async function __wxClipState() {
   if (!st.files.length) {
     for (const it of items) {
       const types = (it && Array.isArray(it.types)) ? it.types : [];
-      const tf = types.find((t) => /filename$/i.test(String(t)));
+      const tf = types.find((t) => /filename["']?$/i.test(String(t)));
       if (!tf) continue;
       try {
         const blob = await it.getType(tf);
@@ -14250,36 +14444,132 @@ async function __wxReadClipImage() {
   try { return await (await __wxClipState()).readImage(); } catch (_) { return null; }
 }
 
-/** 文件 → 复用既有 wechat:drop 管线（上传 + 触发挂到输入框，不自动发送） */
-async function __wxPasteFiles(files) {
-  const list = (files || []).filter(Boolean);
-  if (!list.length) return false;
-  const br = await __wechatBridgeAsync();
-  if (!br) {
-    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
-    return false;
-  }
-  __wxLog('info', 'paste.files', { n: list.length, first: String(list[0]).slice(0, 160) });
-  const r = await br.sendFiles(list);
-  const ok = !!(r && r.uploaded && r.uploaded.length);
-  __wxNotify('飞牛版微信', ok ? `已粘贴 ${r.uploaded.length} 个文件到微信（按回车发送）` : '文件粘贴失败：请确认微信容器在运行');
-  return ok;
+/** 粘贴回执：发 wechat:xfers（与 wechat-bridge 的 sendXfers 同一通道；找不到微信窗则静默） */
+function __wxPasteXfer(win, payload) {
+  try {
+    const w = win || __wechatFindWin();
+    if (!w || (typeof w.isDestroyed === 'function' && w.isDestroyed())) return;
+    if (w.webContents && !w.webContents.isDestroyed()) w.webContents.send('wechat:xfers', payload);
+  } catch (_) {}
 }
 
-/** 图片 → 存临时 png → POST /api/clip/image */
-async function __wxPasteImage(imgMaybe) {
-  const br = await __wechatBridgeAsync();
-  if (!br) {
-    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
-    return false;
+/** 给微信窗所有 frame（含 iframe）发 IPC：preload 在子帧也挂了 keydown，回退原生粘贴时要逐帧放过 */
+function __wxSendAllFrames(win, channel, ...args) {
+  try {
+    if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed())) return;
+    const wc = win.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    let frames = [];
+    try { frames = wc.mainFrame ? (wc.mainFrame.framesInSubtree || [wc.mainFrame]) : []; } catch (_) { frames = []; }
+    if (!frames.length) { try { wc.send(channel, ...args); } catch (_) {} return; }
+    for (const f of frames) { try { if (f && typeof f.send === 'function') f.send(channel, ...args); } catch (_) {} }
+  } catch (_) {}
+}
+
+/** 失败回执（不假死）：wechat:xfers paste/failed + 同一张卡切失败态（带重试）+ 系统通知
+ *  v5.7：原因统一翻成中文可读原因+下一步建议；页面没有 __wxProg 时插入右下角红色浮层兜底（不静默）。 */
+function __wxPasteFail(win, label, reason, extra) {
+  const lab = String(label || '粘贴');
+  const why = String(__wxClipReason(reason) || '未知原因').slice(0, 220);
+  const w = win || __wechatFindWin();
+  __wxPasteXfer(w, Object.assign({ kind: 'paste', name: lab, phase: 'failed', err: why }, extra || {}));
+  try {
+    // webroot 的 xferEvent 目前把 paste/failed 当中间态显示「正在送入微信…」→ 用统一进度 API 把同一张卡切失败态
+    const payload = { id: 'paste', title: '剪贴板', stage: lab + '粘贴失败', msg: why };
+    const js = '(function(){var o=' + JSON.stringify(payload) + ';try{var P=window.__wxProg;if(P&&P.fail){P.fail({id:o.id,title:o.title,stage:o.stage,msg:o.msg,retry:function(){try{window.fnosWechat&&window.fnosWechat.paste&&window.fnosWechat.paste();}catch(e){}}});return;}}catch(e){}'
+      + 'try{if(!document.body)return;var d=document.createElement("div");d.textContent=o.stage+"："+o.msg;d.style.cssText="position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:440px;padding:10px 14px;border-radius:10px;background:#8b1e1e;color:#fff;font:13px/1.5 system-ui,\\"Microsoft YaHei\\",sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);white-space:pre-wrap";document.body.appendChild(d);setTimeout(function(){try{d.remove()}catch(e){}},12000);}catch(e){}})()';
+    if (w && (typeof w.isDestroyed !== 'function' || !w.isDestroyed())) {
+      setTimeout(() => { try { if (!w.isDestroyed()) w.webContents.executeJavaScript(js, true).catch(() => {}); } catch (_) {} }, 80);
+    }
+  } catch (_) {}
+  __wxNotify('飞牛版微信', lab + '粘贴失败：' + why);
+}
+
+/** 收掉某张中间态卡（图片成功走 webroot 的 paste-m 成功卡，把 start 的 paste 卡收掉） */
+function __wxProgHide(win, id) {
+  try {
+    const w = win || __wechatFindWin();
+    if (!w || w.isDestroyed()) return;
+    const js = '(function(){try{var P=window.__wxProg;if(P&&P.hide)P.hide(' + JSON.stringify(String(id)) + ');}catch(e){}})()';
+    setTimeout(() => { try { if (!w.isDestroyed()) w.webContents.executeJavaScript(js, true).catch(() => {}); } catch (_) {} }, 60);
+  } catch (_) {}
+}
+
+/** 文件 → 复用既有 wechat:drop 管线（上传 + 触发挂到输入框，不自动发送）
+ *  v5.7：预检缺失文件 / 桥失败给明确原因 / 部分上传失败与送入失败分开提示。 */
+async function __wxPasteFiles(files) {
+  const raw = (files || []).filter(Boolean);
+  if (!raw.length) return { ok: false, kind: 'files', reason: 'empty' };
+  const list = [];
+  const missing = [];
+  for (const p of raw) {
+    try { if (fs.statSync(p).isFile()) list.push(p); else missing.push(p); } catch (_) { missing.push(p); }
   }
+  if (!list.length) {
+    const why = '文件不存在（可能已被移动或删除）：' + missing.map((p) => path.basename(String(p))).slice(0, 3).join('、');
+    __wxPasteFail(__wechatFindWin(), '文件', why);
+    return { ok: false, kind: 'files', reason: 'missing', message: why };
+  }
+  const bg = await __wechatBridgeGet();
+  const br = bg.br;
+  if (!br) {
+    const why = __wxBridgeReasonText(bg.reason);
+    __wxPasteFail(null, '文件', why);
+    return { ok: false, kind: 'files', reason: bg.reason, message: why };
+  }
+  __wxLog('info', 'paste.files', { n: list.length, missing: missing.length, first: String(list[0]).slice(0, 160) });
+  // 先给一张进度卡（大文件上传前就有反馈），后续 upload/send 事件由 wechat-bridge 接着发
+  __wxPasteXfer(br.win, { kind: 'upload', name: path.basename(list[0]), index: 1, count: list.length, pct: 0, phase: 'uploading' });
+  let r = null;
+  try { r = await br.sendFiles(list); }
+  catch (e) {
+    const why = String((e && e.message) || e);
+    __wxPasteFail(br.win, '文件', why);
+    return { ok: false, kind: 'files', reason: why, message: __wxClipReason(why) };
+  }
+  const uploaded = (r && r.uploaded) || [];
+  const failedList = (r && Array.isArray(r.failed)) ? r.failed : [];
+  const upFailed = failedList.filter((x) => x && x.reason && !/发送|send/i.test(String(x.reason)));
+  const sendFailed = failedList.filter((x) => x && /发送|send|输入框/i.test(String(x.reason)));
+  const allOk = uploaded.length === list.length && sendFailed.length === 0 && missing.length === 0;
+  if (allOk) {
+    __wxNotify('飞牛版微信', `已粘贴 ${uploaded.length} 个文件到微信（按回车发送）`);
+    __wxProgHide(br.win, 'paste');
+  } else {
+    let why = '';
+    if (!uploaded.length) why = '文件上传失败：' + __wxClipReason((failedList[0] && failedList[0].reason) || 'container-down');
+    else if (sendFailed.length) why = '文件已上传，但没能挂进微信输入框（' + __wxClipReason(sendFailed[0].reason) + '）：请先在微信里点开一个会话';
+    else if (uploaded.length < list.length) why = `只粘贴成功 ${uploaded.length}/${list.length} 个文件，其余上传失败`;
+    else if (missing.length) why = `有 ${missing.length} 个文件不存在，已跳过`;
+    else why = '文件粘贴失败：请确认微信容器在运行';
+    __wxNotify('飞牛版微信', why);
+    __wxPasteFail(br.win, '文件', why);
+  }
+  return { ok: allOk, kind: 'files', count: uploaded.length, reason: allOk ? '' : 'failed', message: allOk ? '' : 'partial' };
+}
+
+/** 图片 → 转 PNG → 临时文件 → POST /api/clip/image
+ *  v5.7：桥失败原因分级 / 转码后 20MB 上限明确提示 / 成功隐藏中间卡 / 失败原因翻中文。 */
+async function __wxPasteImage(imgMaybe) {
+  const bg = await __wechatBridgeGet();
+  const br = bg.br;
+  if (!br) {
+    const why = __wxBridgeReasonText(bg.reason);
+    __wxPasteFail(null, '图片', why);
+    return { ok: false, kind: 'image', reason: bg.reason, message: why };
+  }
+  const win = br.win || __wechatFindWin();
   const img = imgMaybe || await __wxReadClipImage();
-  if (!img || !img.buf || !img.buf.length) return false;
+  if (!img || !img.buf || !img.buf.length) {
+    __wxPasteFail(win, '图片', '没有从剪贴板读到图片：请重新截图/复制图片后再试');
+    return { ok: false, kind: 'image', reason: 'no-image' };
+  }
+  __wxPasteXfer(win, { kind: 'paste', name: '图片', phase: 'start', pct: 20 });
   // 侧车 /api/clip/image 只校验 PNG magic（非 PNG 返回 415）→ 一律先转干净 PNG 再 POST
   let buf = img.buf;
   const srcMime = String(img.mime || '');
   const looksPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  if ((srcMime && !/^image\/png$/i.test(srcMime)) || !looksPng) {
+  if ((srcMime && !/image\/png/i.test(srcMime)) || !looksPng) {
     try {
       const ni = nativeImage.createFromBuffer(buf);
       const png = (ni && !ni.isEmpty()) ? ni.toPNG() : null;
@@ -14287,14 +14577,20 @@ async function __wxPasteImage(imgMaybe) {
         __wxLog('info', 'paste.image-to-png', { from: srcMime || 'unknown', fromBytes: buf.length, toBytes: png.length });
         buf = png;
       } else {
-        __wxNotify('飞牛版微信', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
-        return false;
+        __wxPasteFail(win, '图片', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
+        return { ok: false, kind: 'image', reason: 'convert-failed' };
       }
     } catch (e) {
       __wxLog('warn', 'paste.image-convert-throw', { err: String((e && e.message) || e), mime: srcMime });
-      __wxNotify('飞牛版微信', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
-      return false;
+      __wxPasteFail(win, '图片', '图片转换 PNG 失败：' + (srcMime || '未知格式'));
+      return { ok: false, kind: 'image', reason: 'convert-throw' };
     }
+  }
+  if (buf.length > __WX_MAX_CLIP_BYTES) {
+    const why = `图片 ${(buf.length / (1024 * 1024)).toFixed(1)}MB 超过剪贴板 20MB 上限：请改用拖拽到微信窗口或「发送文件」按钮（走中转目录，不受限制）`;
+    __wxLog('warn', 'paste.image-too-big', { bytes: buf.length });
+    __wxPasteFail(win, '图片', why);
+    return { ok: false, kind: 'image', reason: 'image-too-big', message: why };
   }
   const stamp = Date.now();
   const name = `paste-${stamp}.png`;
@@ -14303,85 +14599,209 @@ async function __wxPasteImage(imgMaybe) {
     tmp = path.join(os.tmpdir(), `wxpaste-${stamp}.png`);
     fs.writeFileSync(tmp, buf);
   } catch (_) { tmp = ''; }
-  const r = await br.postImage(buf, name);
+  let r = null;
+  try { r = await br.postImage(buf, name); }
+  catch (e) {
+    const why = String((e && e.message) || e);
+    __wxPasteFail(win, '图片', why);
+    return { ok: false, kind: 'image', reason: why, message: __wxClipReason(why) };
+  }
   if (tmp) setTimeout(() => { try { fs.unlinkSync(tmp); } catch (_) {} }, 10000);
   if (r && r.ok) {
+    // wechat-bridge 已发 paste/pasted（webroot 出「粘贴图片」成功卡）；把 start 那张中间态卡收掉
+    __wxProgHide(win, 'paste');
     __wxNotify('飞牛版微信', '已粘贴 1 张图片到微信（按回车发送）');
-    return true;
+    return { ok: true, kind: 'image' };
   }
-  // 侧车未升级：从本机剪贴板拿不到等效回退 → 明确提示，不假死
-  const reason = (r && r.json && r.json.reason) || (r && r.status ? ('HTTP ' + r.status) : '容器未响应');
-  __wxNotify('飞牛版微信', '图片粘贴失败：' + String(reason).slice(0, 80));
-  return false;
+  const rawReason = (r && (r.reason || (r.json && r.json.reason))) || (r && r.status ? ('HTTP ' + r.status) : '容器未响应');
+  const why = __wxClipReason(rawReason).slice(0, 220);
+  __wxPasteFail(win, '图片', why);
+  return { ok: false, kind: 'image', reason: String(rawReason), message: why };
 }
 
-/** 文字 → POST /api/clip/text；失败回退「页面原生粘贴」（Selkies 转发到远端） */
+/** 文字 → POST /api/clip/text；失败回退「页面原生粘贴」（Selkies 转发到远端）
+ *  v5.7：UTF-8 字节 >20MB 明确提示；只有旧侧车（404/405/501）才回退原生 Ctrl+V，
+ *        容器未起/未登录/超限等直接给中文原因+建议（不再盲目回退假装成功）。 */
 async function __wxPasteText(text) {
   const t = String(text == null ? '' : text);
-  if (!t) return false;
-  const br = await __wechatBridgeAsync();
+  if (!t) return { ok: false, kind: 'text', reason: 'empty' };
+  const bytes = Buffer.byteLength(t, 'utf8');
+  if (bytes > __WX_MAX_CLIP_BYTES) {
+    const why = `文字 ${(bytes / (1024 * 1024)).toFixed(1)}MB 超过剪贴板 20MB 上限：请改为保存成 .txt 文件后拖拽/发送文件（走中转目录）`;
+    __wxLog('warn', 'paste.text-too-big', { bytes });
+    __wxPasteFail(__wechatFindWin(), '文字', why);
+    return { ok: false, kind: 'text', reason: 'text-too-big', message: why };
+  }
+  const bg = await __wechatBridgeGet();
+  const br = bg.br;
   if (!br) {
-    __wxNotify('飞牛版微信', '请先在飞牛桌面里打开「微信」');
-    return false;
+    const why = __wxBridgeReasonText(bg.reason);
+    __wxPasteFail(null, '文字', why);
+    return { ok: false, kind: 'text', reason: bg.reason, message: why };
   }
-  const r = await br.postText(t);
+  const win = br.win || __wechatFindWin();
+  __wxPasteXfer(win, { kind: 'paste', name: '文字', phase: 'start', pct: 20 });
+  let r = null;
+  try { r = await br.postText(t); }
+  catch (e) {
+    const why = String((e && e.message) || e);
+    __wxPasteFail(win, '文字', why);
+    return { ok: false, kind: 'text', reason: why, message: __wxClipReason(why) };
+  }
   if (r && r.ok) {
+    __wxProgHide(win, 'paste');
     __wxNotify('飞牛版微信', `已粘贴文字到微信（${t.length} 字，按回车发送）`);
-    return true;
+    return { ok: true, kind: 'text' };
   }
-  // 回退：旧侧车没有 /api/clip/text 时，让 Selkies 的原生 Ctrl+V 通路照旧工作
-  try {
-    const w = br.win;
-    if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
-      safeSend(w, 'wechat:paste-bypass');
-      __wxPasteBypassMainTs = Date.now();
-      w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'v', modifiers: ['control'] });
-      w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'v', modifiers: ['control'] });
-      __wxLog('info', 'paste.text-fallback-native', { chars: t.length, status: r && r.status });
-      return null;
+  const status = Number(r && r.status) || 0;
+  const rawReason = (r && (r.reason || (r.json && r.json.reason))) || (r && r.err) || (status ? ('HTTP ' + status) : '容器未响应');
+  const why = __wxClipReason(rawReason).slice(0, 220);
+  // 只有「旧侧车缺少 /api/clip/text」（404/405/501）才回退原生粘贴；其它失败直接报原因
+  const oldSidecar = status === 404 || status === 405 || status === 501;
+  if (oldSidecar) {
+    try {
+      const w = br.win;
+      if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
+        __wxSendAllFrames(w, 'wechat:paste-bypass');
+        __wxPasteBypassMainTs = Date.now();
+        w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'v', modifiers: ['control'] });
+        w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'v', modifiers: ['control'] });
+        __wxLog('info', 'paste.text-fallback-native', { chars: t.length, status });
+        __wxPasteFail(win, '文字', 'NAS 微信助手版本较旧（无 /api/clip/text），已改发原生 Ctrl+V：若输入框没出现文字，请升级 NAS 微信助手到 5.4+ 或重试');
+        return { ok: false, kind: 'text', reason: 'fallback-native' };
+      }
+    } catch (e) {
+      __wxLog('warn', 'paste.text-fallback-throw', { err: String((e && e.message) || e) });
     }
-  } catch (e) {
-    __wxLog('warn', 'paste.text-fallback-throw', { err: String((e && e.message) || e) });
   }
-  __wxNotify('飞牛版微信', '文字粘贴失败：' + String((r && r.json && r.json.reason) || (r && r.status ? 'HTTP ' + r.status : '容器未响应')).slice(0, 80));
-  return false;
+  __wxPasteFail(win, '文字', why);
+  return { ok: false, kind: 'text', reason: String(rawReason), message: why };
 }
 
 // 同一按键可能被多个 frame（nodeIntegrationInSubFrames）各报一次 → 250ms 内只处理一次
 let __wxPasteLastTs = 0;
-async function __wechatPasteAuto() {
+/** 唯一粘贴入口：Ctrl+V（preload keydown / before-input-event）、右键菜单「粘贴」系列、悬浮球 全部走这里。
+ *  kindHint: 'auto' | 'files' | 'image' | 'text' —— 指定类型优先，剪贴板里没有该类型时回落自动三态 */
+async function __wechatPasteAuto(kindHint) {
   const now = Date.now();
   if (now - __wxPasteLastTs < 250) return null;
   __wxPasteLastTs = now;
+  const hint = String(kindHint || 'auto').toLowerCase();
   let st = null;
-  try { st = await __wxClipState(); } catch (_) { st = null; }
-  if (st && st.files.length) return __wxPasteFiles(st.files);
-  const img = st ? await st.readImage() : await __wxReadClipImage();
-  if (img) return __wxPasteImage(img);
-  let text = '';
-  if (st) text = String(st.text || '');
-  else { try { text = String((await clipboard.readText()) || ''); } catch (_) {} }
-  if (text) return __wxPasteText(text);
-  return null;
+  try { st = await __wxClipState(); } catch (e) { st = null; __wxLog('warn', 'paste.clip-state-throw', { err: String((e && e.message) || e) }); }
+  if (!st) {
+    __wxPasteFail(null, '剪贴板', '读取本机剪贴板失败：请稍后重试，或重新复制一次');
+    return { ok: false, kind: 'none', reason: '读取剪贴板失败' };
+  }
+  const files = Array.isArray(st.files) ? st.files : [];
+  const w0 = __wechatFindWin();
+  const startCard = (label) => __wxPasteXfer(w0, { kind: 'paste', name: label, phase: 'start', pct: 10 });
+  const tryFiles = () => {
+    if (!files.length) return null;
+    startCard(path.basename(String(files[0])) || '文件');
+    return __wxPasteFiles(files);
+  };
+  const tryImage = async () => {
+    let img = null;
+    try { img = await st.readImage(); } catch (_) { img = null; }
+    if (img) { startCard('图片'); return __wxPasteImage(img); }
+    if (st.imageMime) {
+      __wxPasteFail(w0, '图片', '剪贴板里有图片但读取失败：请重新截图/复制后再试');
+      return { ok: false, kind: 'image', reason: 'no-image' };
+    }
+    return null;
+  };
+  const tryText = () => {
+    if (!st.text) return null;
+    startCard('文字');
+    return __wxPasteText(st.text);
+  };
+  if (hint === 'files') { const r = await tryFiles(); if (r) return r; }
+  else if (hint === 'image') { const r = await tryImage(); if (r) return r; }
+  else if (hint === 'text') { const r = await tryText(); if (r) return r; }
+  // 自动三态：文件 > 图片 > 文字（QQ 截图是 image，不会被 text 抢走）
+  let r = await tryFiles(); if (r) return r;
+  r = await tryImage(); if (r) return r;
+  r = await tryText(); if (r) return r;
+  __wxLog('info', 'paste.empty', { hint });
+  // v5.7：剪贴板为空也要可见反馈（失败卡+通知+下一步建议），不再只发一条通知
+  __wxPasteFail(w0, '剪贴板', '剪贴板里没有可粘贴的内容（文件 / 图片 / 文字）：请先复制内容，再按 Ctrl+V');
+  return { ok: false, kind: 'none', reason: '剪贴板为空' };
 }
 
-async function __wechatContextMenu(evt, sx, sy, cx, cy) {
+/** v5.8（D12）：菜单/IPC「从微信同步剪贴板到本机」的结果回执 —— 不再只发「正在同步…」然后没有下文。
+ *  pollClipIn 现在返回结构化结果 {ok, changed, action, kind, reason, notified}；桥内部已提示过的不再重复通知。 */
+function __wxSyncInFeedback(res) {
+  const x = (res && typeof res === 'object') ? res : {};
+  if (x.notified) return x;
+  if (x.changed && x.silent !== true) return x;   // 已写入：applyClip* 已发通知/卡片
+  // v5.9（N1）：busy = 上一轮同步还没结束（pollClipIn 返回 {ok:false, changed:false, busy:true, action:'busy'}），
+  //   不是失败；必须在 ok===false 之前判断，否则会被当成「同步失败：busy」误导用户
+  if (x.busy === true || x.action === 'busy') {
+    __wxNotify('飞牛版微信', '正在同步中，请稍候…');
+    return x;
+  }
+  if (x.ok === false) {
+    let why = '同步失败';
+    try { why = __wxClipReason(x.reason || x.action || '同步失败'); } catch (_) { why = String(x.reason || x.action || '同步失败'); }
+    __wxNotify('飞牛版微信', '从微信同步剪贴板失败：' + String(why).slice(0, 120));
+    return x;
+  }
+  if (x.action === 'applied' && x.silent) __wxNotify('飞牛版微信', '微信剪贴板内容与本机一致，无需重复写入');
+  else if (x.action === 'init-stale' || x.action === 'seq-reset') __wxNotify('飞牛版微信', '微信剪贴板里是旧内容（超过 30 秒），已跳过以免覆盖本机剪贴板');
+  else if (x.action === 'echo') __wxNotify('飞牛版微信', '微信剪贴板里是本机刚粘贴过去的内容，已跳过（未重复写回）');
+  else if (x.action === 'none') __wxNotify('飞牛版微信', '微信剪贴板目前没有可同步的内容');
+  else if (x.action === 'mode-recovered') __wxNotify('飞牛版微信', '剪贴板同步已切回新版模式，请再点一次同步');
+  else __wxNotify('飞牛版微信', '微信剪贴板没有新内容（已是最新）');
+  return x;
+}
+
+async function __wechatContextMenu(evt, sx, sy, cx, cy, mode, zone) {
   let win = null;
   try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
   if (!win || win.isDestroyed()) return;
+  const plain = String(mode || '') === 'plain';
+  // v5.9（N6）：普通右键只在「微信输入区」才接管（preload 按 clientX/Y 相对视口判断后传 zone='input'）；
+  //   消息列表/聊天列表/侧栏等其他区域保持微信原生右键菜单（引用/撤回/复制/置顶会话等）不被顶掉。
+  //   拿不到 zone（旧 preload / 未知）时保守不接管；Alt+右键 不受限制（仍无条件弹完整菜单）。
+  const inInputZone = String(zone || '') === 'input';
   // 三态检测全部走 Electron 44 异步 API（旧同步写法让菜单项永远缺失/内容错误）
   let st = { files: [], imageMime: '', text: '' };
   try { st = await __wxClipState(); } catch (_) {}
   const files = st.files || [];
   const hasImg = !!st.imageMime;
   const text = String(st.text || '');
+  // v5.8（D11 / AC-04）+ v5.9（N6）：普通右键只在「剪贴板里有本机文件/图片」且「右键发生在输入区」时才接管；
+  //   否则让微信原生右键菜单正常工作。
+  if (plain) {
+    if (!files.length && !hasImg) return;
+    if (!inInputZone) return;
+    // best-effort：右键 mousedown/up 已由 Selkies 转发给远端，微信自己的右键菜单可能已弹出；
+    //   发一次 Esc 关掉它，避免和我们的原生菜单叠在一起。
+    try {
+      const wc = win.webContents;
+      if (wc && !wc.isDestroyed()) {
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      }
+    } catch (_) {}
+  }
   const tmpl = [];
-  tmpl.push({ label: '粘贴（自动识别）', click: () => { __wechatPasteAuto().catch(() => {}); } });
-  if (files.length) tmpl.push({ label: `粘贴 ${files.length} 个文件到微信`, click: () => { __wxPasteFiles(files).catch(() => {}); } });
-  if (hasImg) tmpl.push({ label: '粘贴图片到微信', click: () => { __wxPasteImage().catch(() => {}); } });
-  if (text.trim()) tmpl.push({ label: text.length > 24 ? '粘贴文字到微信' : `粘贴文字「${text.replace(/\s+/g, ' ').slice(0, 16)}」到微信`, click: () => { __wxPasteText(text).catch(() => {}); } });
+  // v5.6：菜单的「粘贴」项全部回调同一个入口 __wechatPasteAuto(kind)，与 Ctrl+V / 悬浮球同一条路由
+  tmpl.push({ label: '粘贴（自动识别）', click: () => { __wechatPasteAuto('auto').catch(() => {}); } });
+  if (files.length) tmpl.push({ label: `粘贴 ${files.length} 个文件到微信`, click: () => { __wechatPasteAuto('files').catch(() => {}); } });
+  if (hasImg) tmpl.push({ label: '粘贴图片到微信', click: () => { __wechatPasteAuto('image').catch(() => {}); } });
+  if (text.trim()) tmpl.push({ label: text.length > 24 ? '粘贴文字到微信' : `粘贴文字「${text.replace(/\s+/g, ' ').slice(0, 16)}」到微信`, click: () => { __wechatPasteAuto('text').catch(() => {}); } });
   tmpl.push({ type: 'separator' });
-  tmpl.push({ label: '从微信同步剪贴板到本机', click: () => { const br = __wechatEnsureBridge(); if (br) br.pollClipIn().catch(() => {}); } });
+  tmpl.push({ label: '从微信同步剪贴板到本机', click: () => {
+    Promise.resolve().then(async () => {
+      const bg = await __wechatBridgeGet();
+      if (!bg.br) { __wxNotify('飞牛版微信', __wxBridgeReasonText(bg.reason)); return; }
+      __wxNotify('飞牛版微信', '正在从微信同步剪贴板到本机…');
+      try { __wxSyncInFeedback(await bg.br.pollClipIn()); }
+      catch (e) { __wxNotify('飞牛版微信', '同步失败：' + String((e && e.message) || e).slice(0, 80)); }
+    }).catch(() => {});
+  } });
   tmpl.push({ label: '打开「微信助手」文件目录', click: () => __wechatMenuOpenDir() });
   let x = Math.round(Number(sx) || 0);
   let y = Math.round(Number(sy) || 0);
@@ -14442,8 +14862,13 @@ function __wxResolveDragPath(p) {
 
 try {
   ipcMain.on('wechat:paste', () => { __wechatPasteAuto().catch(() => {}); });
-  ipcMain.on('wechat:menu', (evt, sx, sy, cx, cy) => {
-    __wechatContextMenu(evt, sx, sy, cx, cy).catch((e) => __wxLog('warn', 'menu.throw', { err: String((e && e.message) || e) }));
+  // v5.6：悬浮球/面板走 invoke 拿回执（同一路由 __wechatPasteAuto），失败能提示原因
+  ipcMain.handle('wechat:paste-now', async () => {
+    try { return (await __wechatPasteAuto()) || { ok: false, kind: 'none', reason: 'busy' }; }
+    catch (e) { return { ok: false, kind: 'none', reason: String((e && e.message) || e) }; }
+  });
+  ipcMain.on('wechat:menu', (evt, sx, sy, cx, cy, mode, zone) => {
+    __wechatContextMenu(evt, sx, sy, cx, cy, mode, zone).catch((e) => __wxLog('warn', 'menu.throw', { err: String((e && e.message) || e) }));
   });
   ipcMain.on('wechat:dragstart', (evt, p) => {
     try {
@@ -14485,24 +14910,37 @@ try {
     const cy = Number(o && o.cy) || 0;
     let sender = null;
     try { sender = evt.sender; } catch (_) {}
-    const done = (p) => { try { if (sender && !sender.isDestroyed()) sender.send('wechat:drag-out-end', p); } catch (_) {} };
+    const done = (p) => {
+      try {
+        if (p && p.ok === false) {
+          const why = String(p.err || p.reason || '未知原因');
+          __wxNotify('飞牛版微信 · 拖出失败', why.slice(0, 120) + (p.hint ? '。' + p.hint : ''));
+        }
+      } catch (_) {}
+      try { if (sender && !sender.isDestroyed()) sender.send('wechat:drag-out-end', p); } catch (_) {}
+    };
     const stage = (p) => { try { if (sender && !sender.isDestroyed()) sender.send('wechat:drag-out-stage', p); } catch (_) {} };
     (async () => {
       try {
         const w = __wechatFindWin();
-        if (!w || w.isDestroyed()) { __wxLog('warn', 'drag.no-win', {}); return done({ ok: false, cx, cy, reason: 'no-win' }); }
+        if (!w || w.isDestroyed()) { __wxLog('warn', 'drag.no-win', {}); return done({ ok: false, cx, cy, reason: 'no-win', err: '没找到微信窗口', hint: '请先在飞牛桌面打开「微信」窗口，再拖文件气泡。' }); }
         const bm = require('./wechat-bridge.js');
         const bs = await Promise.resolve(bm.listBubbles()).catch(() => null);
         if (!bs || !bs.ok) __wxLog('warn', 'drag.bubbles-fail', { err: String((bs && (bs.err || bs.reason)) || '') });
         const items = (bs && bs.ok && bs.items) || [];
-        const hit = items
-          .filter((it) => rx >= it.x - 4 && rx <= it.x + it.w + 4 && ry >= it.y - 4 && ry <= it.y + it.h + 4)
-          .sort((a, bb) => (a.w * a.h) - (bb.w * bb.h))[0];
+        const hit = (typeof bm.pickBubbleHit === 'function')
+          ? bm.pickBubbleHit(items, rx, ry)
+          : items.filter((it) => rx >= it.x - 4 && rx <= it.x + it.w + 4 && ry >= it.y - 4 && ry <= it.y + it.h + 4)
+            .sort((a, bb) => (a.w * a.h) - (bb.w * bb.h))[0];
         __wxLog('info', 'drag.probe', { rx, ry, n: items.length, hit: hit ? hit.name : '' });
         const finish = async (fileName, fileSize) => {
           stage({ name: fileName, stage: '正在准备文件…' });
           const fd = await bm.fetchMsgFile(fileName, fileSize);
-          if (!fd || !fd.ok) { __wxLog('warn', 'drag.fetch-fail', { name: fileName, err: String((fd && fd.err) || '') }); return done({ ok: false, cx, cy, name: fileName, reason: 'fetch' }); }
+          if (!fd || !fd.ok) {
+            __wxLog('warn', 'drag.fetch-fail', { name: fileName, err: String((fd && fd.err) || '') });
+            const c = __wxClassifyFail('dragout', { err: (fd && (fd.reason || fd.err)) || '', status: (fd && fd.status) || 0 });
+            return done({ ok: false, cx, cy, name: fileName, reason: 'fetch', err: (fd && fd.reason) || c.err, hint: (fd && fd.hint) || c.hint, level: (fd && fd.level) || c.level });
+          }
           __wxLog('info', 'drag.start', { name: fileName, path: fd.path, bytes: fd.bytes });
           stage({ name: fileName, stage: '松手放到桌面即可' });
           try { sender.startDrag({ files: [fd.path], icon: __wxDragIcon() }); }
@@ -14515,7 +14953,16 @@ try {
           stage({ stage: '正在通过微信「另存为」取文件…' });
           const sb = await Promise.resolve(bm.saveBubble(Math.round(rx), Math.round(ry))).catch((e) => ({ ok: false, reason: 'err:' + String((e && e.message) || e) }));
           __wxLog(sb && sb.ok ? 'info' : 'warn', 'drag.fallback', { rx, ry, ok: !!(sb && sb.ok), reason: (sb && sb.reason) || '', name: (sb && sb.name) || '' });
-          if (!sb || !sb.ok) return done({ ok: false, cx, cy, reason: (sb && sb.reason) || 'miss' });
+          if (!sb || !sb.ok) {
+            const c = __wxClassifyFail('dragout', { reason: (sb && sb.reason) || '', err: (sb && sb.err) || '' });
+            const isMiss = !(sb && (sb.reason || sb.err));
+            return done({
+              ok: false, cx, cy, reason: (sb && sb.reason) || 'miss',
+              err: isMiss ? '这里没有识别到文件气泡' : String((sb && sb.err) || c.err),
+              hint: (sb && sb.hint) || (isMiss ? '请把鼠标按在文件名上再拖；或右键文件气泡选「另存为」。' : c.hint),
+              level: (sb && sb.level) || c.level,
+            });
+          }
           return finish(sb.name, sb.size);
         }
         let fileName = hit.name;
@@ -14527,14 +14974,23 @@ try {
           const my = Math.round(hit.y + hit.h / 2);
           const sb = await bm.saveBubble(mx, my);
           __wxLog(sb && sb.ok ? 'info' : 'warn', 'drag.media', { kind: hit.kind, mx, my, ok: !!(sb && sb.ok), reason: (sb && sb.reason) || '', name: (sb && sb.name) || '' });
-          if (!sb || !sb.ok) return done({ ok: false, cx, cy, name: hit.name, reason: (sb && sb.reason) || 'media' });
+          if (!sb || !sb.ok) {
+            const c = __wxClassifyFail('dragout', { reason: (sb && sb.reason) || '', err: (sb && sb.err) || '' });
+            return done({
+              ok: false, cx, cy, name: hit.name, reason: (sb && sb.reason) || 'media',
+              err: String((sb && sb.err) || c.err || '图片/视频取原文件失败'),
+              hint: (sb && sb.hint) || '等微信「另存为」弹窗出现后再试，或右键气泡选「另存为」。',
+              level: (sb && sb.level) || c.level,
+            });
+          }
           fileName = sb.name;
           fileSize = sb.size;
         }
         return finish(fileName, fileSize);
       } catch (e) {
+        const c = __wxClassifyFail('dragout', { err: String((e && e.message) || e) });
         __wxLog('warn', 'drag.err', { err: String((e && e.message) || e) });
-        done({ ok: false, cx, cy, reason: 'err' });
+        done({ ok: false, cx, cy, reason: 'err', err: '拖出过程出错：' + c.err, hint: '请稍后重试；若持续失败请右键文件气泡选「另存为」。', level: c.level });
       }
     })();
   });
@@ -14546,9 +15002,15 @@ try {
       try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
       const bm = require('./wechat-bridge.js');
       const tmpl = [
-        { label: '打开（本机关联程序）', click: () => { Promise.resolve(bm.openPath(abs)).catch(() => {}); } },
+        { label: '打开（本机关联程序）', click: () => { __wxOpenLocal(abs, win, 'local-menu'); } },
         { label: '另存为…（存到本机）', click: () => { Promise.resolve(bm.saveAs(abs, win)).catch(() => {}); } },
-        { label: '在资源管理器中显示', click: () => { try { bm.revealPath(abs); } catch (_) {} } },
+        { label: '在资源管理器中显示', click: () => {
+          // v5.9（N2）：定位失败要出提示（不再静默）
+          try {
+            const r = bm.revealPath(abs);
+            if (r && !r.ok) __wxNotify('飞牛版微信', '定位失败：' + String(r.err || '') + (r.hint ? '（' + r.hint + '）' : ''));
+          } catch (e) { __wxNotify('飞牛版微信', '定位失败：' + String((e && e.message) || e)); }
+        } },
         { type: 'separator' },
         {
           label: '复制本机路径',
@@ -14565,8 +15027,12 @@ try {
     }
   });
   ipcMain.on('wechat:sync-in', () => {
-    const br = __wxBridgeOrNull();
-    if (br) br.pollClipIn().catch(() => {});
+    Promise.resolve().then(async () => {
+      const bg = await __wechatBridgeGet();
+      if (!bg.br) { __wxNotify('飞牛版微信', __wxBridgeReasonText(bg.reason)); return; }
+      try { __wxSyncInFeedback(await bg.br.pollClipIn()); }
+      catch (e) { __wxNotify('飞牛版微信', '同步失败：' + String((e && e.message) || e).slice(0, 80)); }
+    }).catch(() => {});
   });
   ipcMain.handle('wechat:save-as', async (evt, p) => {
     try {
@@ -14577,28 +15043,165 @@ try {
     } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
   });
   ipcMain.handle('wechat:open-file', async (evt, p) => {
-    try { return await require('./wechat-bridge.js').openPath(String(p || '')); }
-    catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+    // v5.8（D2）：走 __wxOpenLocal（发 open 进度/结果事件 + 通知），并把 {ok,err,hint,level} 返回给页面
+    try {
+      const abs = String(p || '');
+      if (!abs) return { ok: false, err: '没有选择要打开的文件（路径为空）', hint: '请先在列表里选中文件再点「打开」。', level: 'unknown' };
+      let win = null;
+      try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
+      return await __wxOpenLocal(abs, win, 'panel');
+    } catch (e) {
+      const c = __wxClassifyFail('open', { err: String((e && e.message) || e) });
+      return { ok: false, err: c.err, hint: c.hint, level: c.level };
+    }
   });
-  ipcMain.handle('wechat:reveal-file', (evt, p) => {
-    try { return require('./wechat-bridge.js').revealPath(String(p || '')); }
-    catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+  ipcMain.handle('wechat:reveal-file', async (evt, p) => {
+    // v5.9（N2）：不再把 revealPath 的裸 {err} 交给 __wxClassifyFail('open')——
+    //   非空裸 err 会落进 classifyFailure 的 network 分支（误报「连不上 NAS 上的微信服务」）。
+    //   revealPath 现在自带 {err,hint,level}，这里直接透传；缺失 hint/level 时补默认值（不判网络）。
+    try {
+      const r = require('./wechat-bridge.js').revealPath(String(p || ''));
+      if (r && r.ok) return r;
+      return {
+        ok: false,
+        err: String((r && r.err) || '定位失败'),
+        hint: String((r && r.hint) || '请确认文件还在本机；也可右键该文件 →「复制本机路径」后在资源管理器打开。'),
+        level: String((r && r.level) || 'unknown'),
+      };
+    } catch (e) {
+      const msg = String((e && e.message) || e || '定位失败');
+      return {
+        ok: false,
+        err: '无法在资源管理器中显示该文件：' + msg,
+        hint: '请确认文件还在本机；也可右键该文件 →「复制本机路径」后在资源管理器打开。',
+        level: 'unknown',
+      };
+    }
   });
   ipcMain.handle('wechat:relay-get', () => {
-    try { return { ok: true, config: require('./wechat-bridge.js').getConfig() }; }
+    try {
+      const bm = require('./wechat-bridge.js');
+      return { ok: true, config: bm.getConfig(), clip: (typeof bm.getClipStatus === 'function') ? bm.getClipStatus() : null };
+    }
     catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  // v5.7（小劳）：剪贴板同步状态（模式/seq/是否降级/网络提示）供助手面板与悬浮球展示
+  ipcMain.handle('wechat:clip-status', () => {
+    try {
+      const bm = require('./wechat-bridge.js');
+      return (typeof bm.getClipStatus === 'function') ? bm.getClipStatus() : { ok: false, mode: 'none', reason: 'unsupported' };
+    } catch (e) { return { ok: false, mode: 'none', reason: String((e && e.message) || e) }; }
+  });
+  // v5.7（小欧 / FR-D3 / AC-30）：中转目录操作（usage=占用 / clean=清理，clean 需 confirm:true）
+  ipcMain.handle('wechat:relay-op', (evt, d) => {
+    try {
+      const bm = require('./wechat-bridge.js');
+      const op = String((d && d.op) || '');
+      if (op === 'usage') return bm.relayUsage();
+      if (op === 'clean') return bm.relayClean(!!(d && d.confirm));
+      return { ok: false, reason: 'unknown op: ' + op };
+    } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  });
+  // v5.7（小欧 / FR-E1~E3 / AC-32~34）：唤起 QQ 截图 / QQ 录屏（SendKeys 全局热键，默认 Ctrl+Alt+A / Ctrl+Alt+R，可配）
+  // v5.8（小欧 / D6/D7）：不再盲发假成功——回传 PowerShell 退出码/输出，失败给原因+下一步建议；
+  //   热键展示文案改用逐字符状态机转换（'^'→Ctrl+、'%'→Alt+、'+'→Shift+），修掉链式 replace
+  //   把插入的 + 又替换成 Shift+ 的 bug（'^%A' 曾显示成 CtrlShift+AltShift+A）。
+  const __wxSendKeysText = (hk) => {
+    const s = String(hk || '');
+    let out = '';
+    let mods = [];
+    const flushKey = (key) => {
+      if (!key) return;
+      out += (out ? ' ' : '') + (mods.length ? mods.join('+') + '+' : '') + key;
+      mods = [];
+    };
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s.charAt(i);
+      if (ch === '^') { if (mods.indexOf('Ctrl') < 0) mods.push('Ctrl'); }
+      else if (ch === '%') { if (mods.indexOf('Alt') < 0) mods.push('Alt'); }
+      else if (ch === '+') { if (mods.indexOf('Shift') < 0) mods.push('Shift'); }
+      else if (ch === '~') { flushKey('Enter'); }
+      else if (ch === '{') {
+        const j = s.indexOf('}', i);
+        const grp = (j > i) ? s.slice(i + 1, j) : ch;
+        i = (j > i) ? j : i;
+        flushKey(grp);
+      } else if (ch === ' ') { flushKey('Space'); }
+      else { flushKey(ch.toUpperCase()); }
+    }
+    if (mods.length) out += (out ? ' ' : '') + mods.join('+');
+    return out || s;
+  };
+  const __wxHotkeyOk = (hk) => {
+    const s = String(hk || '');
+    return s.length > 0 && s.length <= 40 && /^[\^%+~{}()a-zA-Z0-9 ]*$/.test(s);
+  };
+  ipcMain.handle('wechat:qq-tool', async (evt, d) => {
+    try {
+      const op = String((d && d.op) || 'shot');
+      const st = loadSettings() || {};
+      // 热键可配：settings.json 的 qqShotHotkey / qqRecHotkey（SendKeys 记号），调用方可临时覆盖 d.hotkey
+      const hk = String((d && d.hotkey) || (op === 'rec' ? (st.qqRecHotkey || '^%R') : (st.qqShotHotkey || '^%A')) || '').trim();
+      const label = (op === 'rec' ? 'QQ 录屏' : 'QQ 截图');
+      if (!hk) return { ok: false, reason: '未配置热键', hint: '请在 settings.json 配置 qqShotHotkey / qqRecHotkey（SendKeys 记号，如 ^%A = Ctrl+Alt+A）' };
+      if (!__wxHotkeyOk(hk)) return { ok: false, reason: '热键含非法字符：' + hk, hint: 'SendKeys 记号只允许 ^ % + ~ { } ( ) 与字母数字，例如 ^%A' };
+      // v5.9（小欧 / D6）：真实检测 + 失败回执——SendKeys 在 QQ 未运行时也静默成功（假成功）。
+      // 先查 QQ/TIM 进程（Get-Process），不在运行直接失败回执；在运行才发热键，并用脚本回执标记
+      // （WXASSIST_QS_SENT）确认 SendKeys 分支真的执行过，不再「盲发就报 ok:true」。
+      const ps = 'powershell -NoProfile -Command "$p=Get-Process -Name QQ,TIM -ErrorAction SilentlyContinue | Select-Object -First 1; if(-not $p){ Write-Output \'WXASSIST_QQ_NOT_RUNNING\'; exit 3 }; $ws=New-Object -ComObject WScript.Shell; Start-Sleep -Milliseconds 200; $ws.SendKeys(\'' + hk.replace(/'/g, "''") + '\'); Write-Output \'WXASSIST_QS_SENT\'"';
+      const r = await new Promise((resolve) => {
+        require('child_process').exec(ps, { windowsHide: true, timeout: 15000 }, (err, stdout, stderr) => {
+          resolve({ err: err || null, stdout: String(stdout || ''), stderr: String(stderr || '') });
+        });
+      });
+      const rc = r.err ? (Number(r.err.code) || 1) : 0;
+      const outAll = ((r.stdout || '') + '\n' + (r.stderr || '')).trim();
+      const qqMissing = /WXASSIST_QQ_NOT_RUNNING/.test(outAll) || rc === 3;
+      const sentMark = /WXASSIST_QS_SENT/.test(outAll);
+      const detail = ((r.stderr || r.stdout || (r.err && r.err.message) || '') + '').trim().slice(0, 300);
+      if (qqMissing) {
+        log('warn', 'wechat.qq-tool.fail', { op, hotkey: hk, rc, qqMissing: true, sentMark, detail });
+        return { ok: false, op, hotkey: hk, hotkeyText: __wxSendKeysText(hk), rc, detected: { qqRunning: false },
+                 reason: 'QQ 未运行：' + label + '无法唤起（已真实检测 QQ/TIM 进程，不是猜的）',
+                 hint: '请先启动 QQ 并登录（任务栏/托盘能看到 QQ），再点一次；也可以直接手动按 ' + __wxSendKeysText(hk) + '。' };
+      }
+      if (r.err || !sentMark) {
+        log('warn', 'wechat.qq-tool.fail', { op, hotkey: hk, rc, qqMissing: false, sentMark, detail });
+        return { ok: false, op, hotkey: hk, hotkeyText: __wxSendKeysText(hk), rc, detected: { qqRunning: true },
+                 reason: (r.err ? ('唤起' + label + '失败（PowerShell 退出码 ' + rc + (detail ? ('：' + detail) : '') + '）')
+                                : ('唤起' + label + '未确认执行（脚本未回报已发送，可能被安全软件拦截）')),
+                 hint: '请确认：①QQ 热键未被改动（QQ 设置 → 热键）；②PowerShell 可用、安全软件未拦截 SendKeys。可手动按 ' + __wxSendKeysText(hk) + ' 代替。' };
+      }
+      log('info', 'wechat.qq-tool', { op, hotkey: hk, rc, qqRunning: true, out: (r.stdout || '').trim().slice(0, 120) });
+      return { ok: true, op, hotkey: hk, hotkeyText: __wxSendKeysText(hk), rc, detected: { qqRunning: true },
+               hint: '已把热键 ' + __wxSendKeysText(hk) + ' 发给 QQ（已检测到 QQ 在运行）：在 QQ 里截完/录完后回来点「送入微信」；若 QQ 没反应，请检查 QQ 热键设置是否为 ' + __wxSendKeysText(hk) + '。' };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e), hint: '唤起失败，请重试或手动按 QQ 热键。' };
+    }
   });
   ipcMain.handle('wechat:relay-set', (evt, d) => {
     try {
-      const r = require('./wechat-bridge.js').setRelayDir(String(d || ''));
-      const br = __wxBridgeOrNull();
-      if (r.ok && br) br.dir = r.relayDir; // 已在跑的桥立即换目录
+      const bm = require('./wechat-bridge.js');
+      const r = bm.setRelayDir(String(d || ''));
+      if (r.ok) {
+        // v5.8（小欧 / D13）：已建桥立即换目录；桥尚未建立也不丢——setRelayDir 已持久化 wechat-bridge.json，
+        // 桥建立时 getConfig().relayDir 即生效。回执带 effective + hint，面板如实提示。
+        const br = __wxBridgeOrNull() || (typeof bm.anyBridge === 'function' ? bm.anyBridge() : null);
+        if (br) br.dir = r.relayDir;
+        r.effective = !!br;
+        r.hint = br ? '' : '客户端桥尚未建立：配置已保存，桥建立/下次启动时自动生效';
+      }
       return r;
     } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
   });
   ipcMain.handle('wechat:transfers', async () => {
     try { return await require('./wechat-bridge.js').listTransfers(); }
     catch (e) { return { ok: false, reasons: String((e && e.message) || e), items: [] }; }
+  });
+  // v5.7（小美）：桥状态 / 剪贴板模式 / 最近传输（助手面板 AC-38 用）
+  ipcMain.handle('wechat:bridge-status', async () => {
+    try { return require('./wechat-bridge.js').bridgeStatus(); }
+    catch (e) { return { ok: false, reason: String((e && e.message) || e), clipboardMode: 'unknown', recent: [] }; }
   });
 } catch (_) {}
 
@@ -26618,6 +27221,14 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   // v4.0.13：退出日志增强——记录退出来源和耗时
   try { require('./logger.js').log('info', 'quit', 'quit.begin', { params: { ts: Date.now() } }, __RUN_MODE); } catch (_) {}
+  // v5.8（小欧 / D14）：退出时停止微信桥并清心跳文件（%TEMP%/fnos-wechat-bridge.alive），
+  // 不留残留误导独立助手 WxAssist 的让位判定
+  try {
+    const __bm = require('./wechat-bridge.js');
+    if (__bm.stopAll) __bm.stopAll();
+    if (__bm.stopAliveHeartbeat) __bm.stopAliveHeartbeat();
+    else if (__bm.clearAlive) __bm.clearAlive();
+  } catch (_) {}
   app.isQuitting = true;
   try { globalShortcut.unregisterAll(); } catch (_) {}
   persistAllSessions();
@@ -26661,6 +27272,11 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   // v4.0.13：退出日志增强
   try { require('./logger.js').log('info', 'quit', 'quit.exit', { params: { ts: Date.now() } }, __RUN_MODE); } catch (_) {}
+  // v5.8（小欧 / D14）：兜底再清一次心跳文件（before-quit 已清，防硬退出路径漏掉）
+  try {
+    const __bm = require('./wechat-bridge.js');
+    if (__bm.stopAliveHeartbeat) __bm.stopAliveHeartbeat(); else if (__bm.clearAlive) __bm.clearAlive();
+  } catch (_) {}
   try { globalShortcut.unregisterAll(); } catch (_) {}
   persistAllSessions();
 });

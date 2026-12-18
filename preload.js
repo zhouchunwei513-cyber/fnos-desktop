@@ -2527,6 +2527,7 @@ try {
     window.addEventListener('keydown', (e) => {
       try {
         if (!e || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        if (e.repeat) return;
         if (String(e.key || '').toLowerCase() !== 'v') return;
         if ((Date.now() - __wxPasteBypassTs) < 1500) return;
         e.preventDefault();
@@ -2542,25 +2543,46 @@ try {
       window.addEventListener('contextmenu', (e) => {
         try {
           if (!e) return;
-          // v5.4.4：默认把右键完全让给微信自己的菜单（自建菜单会和它叠在一起）；
-          // 只有按住 Alt（或 Ctrl+Shift）再右键，才弹我们自己的菜单。
-          if (!(e.altKey || (e.ctrlKey && e.shiftKey))) return;
+          // v5.8（D11 / AC-04）+ v5.9（N6）：普通右键也上报主进程（第 5 参 mode='plain' / 'alt'）。
+          //   主进程只在剪贴板里有「微信容器自己粘不了」的内容（本机文件/图片）时才弹自己的粘贴菜单，
+          //   否则直接忽略、让微信原生右键菜单（引用/复制/撤回等）正常工作；
+          //   v5.9（N6）：第 6 参 zone 区分「微信输入区」与消息/会话列表等区域 —— 微信在容器里最大化
+          //   （约 1108x600，右侧聊天区底部约 30% 是输入框），只有输入区才允许 plain 右键接管粘贴菜单，
+          //   避免剪贴板有文件/图片时把消息的右键菜单顶掉。阈值是启发式，真机需校准；Alt+右键始终可用。
+          const mode = (e.altKey || (e.ctrlKey && e.shiftKey)) ? 'alt' : 'plain';
+          let zone = 'body';
+          try {
+            const iw = Number(window.innerWidth) || 0;
+            const ih = Number(window.innerHeight) || 0;
+            const px = Number(e.clientX);
+            const py = Number(e.clientY);
+            if (iw > 0 && ih > 0 && Number.isFinite(px) && Number.isFinite(py) && py >= ih * 0.70 && px >= iw * 0.25) zone = 'input';
+          } catch (_) { zone = 'body'; }
           ipcRenderer.send('wechat:menu',
             Math.round(e.screenX || 0), Math.round(e.screenY || 0),
-            Math.round(e.clientX || 0), Math.round(e.clientY || 0));
+            Math.round(e.clientX || 0), Math.round(e.clientY || 0), mode, zone);
         } catch (_) {}
       }, true);
     } catch (_) {}
     // —— v5.4 helper 面板 API（小欧的前端通过这些方法调用；页面侧 window.fnosWechat.*）——
     try {
       const __wxApi = {
-        paste: () => { try { ipcRenderer.send('wechat:paste'); } catch (_) {} },
+        // v5.6：走主进程同一入口并返回 Promise<{ok,kind,reason}>，悬浮球/面板可据此提示失败
+        paste: () => ipcRenderer.invoke('wechat:paste-now').catch(() => null),
         saveAs: (p) => ipcRenderer.invoke('wechat:save-as', String(p || '')),
         openFile: (p) => ipcRenderer.invoke('wechat:open-file', String(p || '')),
         revealFile: (p) => ipcRenderer.invoke('wechat:reveal-file', String(p || '')),
         getRelayConfig: () => ipcRenderer.invoke('wechat:relay-get'),
         setRelayDir: (d) => ipcRenderer.invoke('wechat:relay-set', String(d || '')),
+        // v5.7（小欧 / AC-30）：中转目录占用 / 一键清理（clean 需 {op:'clean',confirm:true}）
+        relayOp: (d) => ipcRenderer.invoke('wechat:relay-op', d && typeof d === 'object' ? d : { op: String(d || '') }),
+        // v5.7（小欧 / AC-32~34）：唤起 QQ 截图（op:'shot'）/ QQ 录屏（op:'rec'）
+        qqTool: (d) => ipcRenderer.invoke('wechat:qq-tool', d && typeof d === 'object' ? d : { op: String(d || 'shot') }),
         listTransfers: () => ipcRenderer.invoke('wechat:transfers'),
+        // v5.7：桥状态 / 剪贴板模式 / 最近传输（助手面板用）
+        bridgeStatus: () => ipcRenderer.invoke('wechat:bridge-status'),
+        // v5.7（小劳）：剪贴板同步状态（模式/seq/降级原因）
+        clipStatus: () => ipcRenderer.invoke('wechat:clip-status').catch(() => null),
         syncFromWechat: () => { try { ipcRenderer.send('wechat:sync-in'); } catch (_) {} },
         // v5.4.6：本机中转目录文件（可拖到桌面 / 双击打开 / 右键本机菜单）
         listLocalFiles: (n) => ipcRenderer.invoke('wechat:local-list', Number(n) || 40),

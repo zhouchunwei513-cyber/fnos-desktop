@@ -1,6 +1,6 @@
 {
   "name": "fnos-client",
-  "version": "5.4.55",
+  "version": "5.4.59",
   "description": "FNOS Desktop Client",
   "main": "main.js",
   "author": "FNOS",

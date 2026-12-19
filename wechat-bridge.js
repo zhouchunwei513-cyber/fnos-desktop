@@ -298,7 +298,16 @@ function classifyFailure(phase, info) {
   let level = 'unknown';
   let err = '操作失败' + (raw ? '：' + raw : '');
   let hint = '请稍后重试；若持续失败，请打开助手面板查看传输历史，或重启飞牛客户端后再试。';
-  if (it.tooBig || st === 413 || /too[- ]?big|too large|超过|超限/i.test(raw)) {
+  if (phase === 'send' && st === 502 && raw) {
+    // v5.9（2026-12-18）：/api/send 的 502 是侧车「没把文件挂进微信输入框」，不是容器没起来 ——
+    // 有 raw（侧车 job.msg）时按微信侧失败报，别再说「微信容器未运行」
+    // v5.10.1（2026-12-18）：放到 too-big 之前 —— 侧车的「无法发送超过 1G」不能被误判成 20MB 上传超限
+    level = 'wechat';
+    err = '微信没有完成发送：' + raw;
+    hint = /1\s?G/i.test(raw)
+      ? '微信单文件上限 1 GB，请压缩或分卷后再发。'
+      : '请确认微信已登录、窗口在前台并打开了一个聊天，然后再点一次重试。';
+  } else if (it.tooBig || st === 413 || /too[- ]?big|too large|超过|超限/i.test(raw)) {
     level = 'too-big';
     err = '文件超过大小限制（' + (it.limit || '20MB') + '）';
     hint = '请压缩或拆分文件后再发送；大文件可走 NAS 中转目录传输。';
@@ -310,12 +319,6 @@ function classifyFailure(phase, info) {
     level = 'permission';
     err = '没有权限访问（' + (st ? 'HTTP ' + st : '权限不足') + '）';
     hint = '请检查中转目录是否存在、当前用户有没有写入权限；可在助手面板「中转设置」换一个可写目录。';
-  } else if (phase === 'send' && st === 502 && raw) {
-    // v5.9（2026-12-18）：/api/send 的 502 是侧车「没把文件挂进微信输入框」，不是容器没起来 ——
-    // 有 raw（侧车 job.msg）时按微信侧失败报，别再说「微信容器未运行」
-    level = 'wechat';
-    err = '微信没有完成发送：' + raw;
-    hint = '请确认微信已登录、窗口在前台并打开了一个聊天，然后再点一次重试。';
   } else if (st === 502 || st === 503 || st === 504) {
     level = 'container';
     err = '微信容器未运行或未就绪（HTTP ' + st + '）';

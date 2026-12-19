@@ -9886,7 +9886,90 @@ function __entryCacheHostFix(url) {
   } catch (_) { return String(url); }
 }
 
+// ===================== 谷歌 Mac 远程（CRD）：点击 FPK 应用的探测分流 =====================
+// 原有 createAppWindow 实现原样保留并改名为 __createAppWindowLegacy；同名 wrapper 只做一次分流：
+// 入口 URL 指向独立服务端口（如 FPK 的 http://<nas>:8123/）时，先 GET /api/launch（1500ms 超时），
+// launch_mode === 'electron_crd' → 打开 CRD 专用窗口（src/main/crd/crd-window.js）；
+// 其余（含探测失败 / 超时 / 404 / 非该模式）立即交回 __createAppWindowLegacy，其他 FPK 行为不变。
+let __crdDispatch = null;
+try {
+  __crdDispatch = require('./src/main/crd/crd-dispatch.js');
+} catch (e) {
+  try { fnosLog('warn', 'crd', 'crd.dispatch.require-failed', { err: String((e && e.message) || e).slice(0, 160) }); } catch (_) {}
+}
+
+function __crdDispatchContext(url, opts) {
+  return {
+    url,
+    opts,
+    openLegacy: () => __createAppWindowLegacy(url, opts),
+    log: (level, tag, evt, obj) => { try { fnosLog(level || 'info', tag || 'crd', evt || '', obj || {}); } catch (_) {} },
+    getMainWindow: () => { try { return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null; } catch (_) { return null; } },
+    getCorners: () => {
+      try {
+        const st = loadSettings() || {};
+        return { top: __cornerRadius(st.barCorner), bottom: __cornerRadius(st.winCorner) };
+      } catch (_) { return { top: 20, bottom: 20 }; }
+    },
+    resolveSyncUrl: (anchor) => {
+      try { const q = __appCenterUrlCache && __appCenterUrlCache.get ? __appCenterUrlCache.get(anchor) : ''; if (q) return String(q); } catch (_) {}
+      try { const e = __fpkLookupSync(anchor); if (e && e.url) return String(e.url); } catch (_) {}
+      try { const w = __windowTypeGetEntry(anchor); if (w && w.url) return String(w.url); } catch (_) {}
+      return '';
+    },
+    getNasHosts: () => {
+      const out = new Set(['localhost', '127.0.0.1', '::1']);
+      const push = (v) => {
+        try {
+          const s = String(v || '').trim();
+          if (!s) return;
+          const u = new URL(/^https?:/i.test(s) ? s : ('http://' + s));
+          const h = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+          if (h) out.add(h);
+        } catch (_) {}
+      };
+      try { push(__liveOriginBase()); } catch (_) {}
+      try {
+        const st = loadSettings() || {};
+        push(st.origin);
+        for (const a of (Array.isArray(st.accounts) ? st.accounts : [])) push(a && (a.origin || a.href));
+        for (const h of (Array.isArray(st.history) ? st.history : [])) push(typeof h === 'string' ? h : (h && (h.origin || h.href || h.url)));
+      } catch (_) {}
+      try { push(__nasDirectHost()); } catch (_) {}
+      return Array.from(out);
+    },
+    getExcludedPorts: () => {
+      const ports = new Set();
+      const add = (v) => {
+        try {
+          const s = String(v || '').trim();
+          if (!s) return;
+          const u = new URL(/^https?:/i.test(s) ? s : ('http://' + s));
+          const p = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
+          if (p > 0) ports.add(p);
+        } catch (_) {}
+      };
+      try { add(__liveOriginBase()); } catch (_) {}
+      try { add((loadSettings() || {}).origin); } catch (_) {}
+      try { if (typeof lastConnectHref !== 'undefined') add(lastConnectHref); } catch (_) {}
+      return Array.from(ports);
+    },
+  };
+}
+
 function createAppWindow(url, opts = {}) {
+  try {
+    if (__crdDispatch && typeof __crdDispatch.interceptCreateAppWindow === 'function') {
+      const handled = __crdDispatch.interceptCreateAppWindow(__crdDispatchContext(url, opts));
+      if (handled) return null;
+    }
+  } catch (e) {
+    try { fnosLog('warn', 'crd', 'crd.dispatch.error', { err: String((e && e.message) || e).slice(0, 160) }); } catch (_) {}
+  }
+  return __createAppWindowLegacy(url, opts);
+}
+
+function __createAppWindowLegacy(url, opts = {}) {
   const __cw_t0 = Date.now();
   // v4.0.41（用户反馈：改用 Tailscale 地址登录后，桌面快捷方式打不开 DSH）：
   // 快捷方式/manifest 里存的是旧 origin 的完整地址（公网 http://<host>:10300/app/xxx），

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>谷歌远程桌面</title>
+<script>
+  try {
+    var __t = new URLSearchParams(location.search).get('title');
+    if (__t) document.title = __t;
+  } catch (_) {}
+</script>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+  }
+  body { -webkit-user-select: none; user-select: none; cursor: default; }
+  #crd-shell-spacer { display: none; }
+</style>
+</head>
+<body>
+  <div id="crd-shell-spacer"></div>
+</body>
+</html>

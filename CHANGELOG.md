@@ -1,3 +1,12 @@
+## 5.4.60（2026-12-18）
+
+- 新增（用户需求）：**谷歌 Mac 远程（CRD）FPK 集成** —— 点击 FPK 应用（入口 URL 指向独立服务端口）时先 `GET /api/launch`（1500ms 超时）探测；`launch_mode === 'electron_crd'` → 打开 CRD 专用窗口（透明壳 BrowserWindow 复用 `titlebar-inject.js` 自绘标题栏 + `WebContentsView` 装载 Google CRD 页面，独立持久分区 `persist:<session_key>`、单例 restore/focus、权限白名单、不注入脚本）；其余（失败/超时/404/非该模式）原样回退原 `createAppWindow`。
+  - 新增 `src/main/crd/`：`fpk-launch-resolver.js`、`crd-dispatch.js`、`crd-window.js`、`crd-shell.html`、`crd-shell-preload.js`；`main.js` 在 `createAppWindow()` 前包一层 `__crdDispatch` wrapper（原实现改名 `__createAppWindowLegacy`），`package.json` `build.files` 增 `src/main/crd/**/*`。
+- 修：`classifyFailure` 里 `phase === 'send' && st === 502 && raw` 分支挪到 too-big 之前。
+  否则侧车 v5.10.1 的「微信无法发送超过 1G 的文件（当前 1.12 GB）」会先命中 `/超过|超限/` 的
+  too-big 分支，被报成「文件超过大小限制（20MB）」。
+- 该分支补 1G 专属 hint：「微信单文件上限 1 GB，请压缩或分卷后再发。」；其余侧车原因不变。
+
 ## 5.4.59（2026-12-18）
 
 - 修（配合微信助手侧车 v5.9，用户 m00797 截图）：微信「发送文件」失败的真正原因是侧车点空了发送文件按钮（硬编码坐标），但 `/api/send` 失败回 502，`classifyFailure` 一律翻成「微信容器未运行或未就绪（HTTP 502）」，把真原因盖住。

@@ -1,6 +1,6 @@
 {
   "name": "fnos-client",
-  "version": "5.4.59",
+  "version": "5.4.60",
   "description": "FNOS Desktop Client",
   "main": "main.js",
   "author": "FNOS",
@@ -82,7 +82,8 @@
       "icon.png",
       "live-icon.png",
       "package.json",
-      "subapp-preload.js"
+      "subapp-preload.js",
+      "src/main/crd/**/*"
     ],
     "win": {
       "extraResources": [

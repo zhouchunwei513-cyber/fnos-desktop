@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.59-blue)
+![version](https://img.shields.io/badge/version-5.4.60-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.59**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.60**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.59-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.60-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,12 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.59（当前）
+### v5.4.60（当前）
+
+- **谷歌 Mac 远程（CRD）集成**：点击 FPK 应用先探测 `GET /api/launch`，`launch_mode=electron_crd` → 打开 CRD 专用窗口（复用自绘标题栏 + 独立持久分区、单例、权限白名单）；其余回退原逻辑
+- **微信助手发送失败提示**：`classifyFailure` 502 分支提前到 too-big 之前，1G 超限不再误报成「超过 20MB」等；补 1G 专属提示
+
+### v5.4.59
 
 - **微信助手（飞牛版）发送失败提示更准确**：`/api/send` 失败时优先展示侧车回传的真实原因；`classifyFailure` 新增「微信没有完成发送：<原因>」分支，不再把 502 一律误报成「微信容器未运行或未就绪」
 

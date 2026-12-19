@@ -9,7 +9,8 @@
  *   - 内容区 WebContentsView：顶层 loadURL 到 Google 官方 CRD 页面（绝不用 iframe / webview 嵌入），
  *     使用独立持久分区 persist:<session_key>，登录态长期保留且与飞牛账号完全隔离；
  *   - 单例：重复点开只 restore()+focus()，不产生第二个窗口；
- *   - 不注入任何脚本 / CSS 到 CRD 页面，不读取或导出 Cookie / PIN / 会话令牌。
+ *   - 不注入任何脚本到 CRD 页面，不读取或导出 Cookie / PIN / 会话令牌；
+ *     v5.4.62 起仅注入一条纯视觉 clip-path CSS：让「窗口四角」同时裁切内容画面四角。
  */
 
 const path = require('path');
@@ -40,6 +41,9 @@ let geoKey = '';
 let geoHooked = false;
 let layoutTimer = null;
 let externalPromptAt = new Map();
+let lastShapeOpts = null;
+let lastViewCorners = { top: 0, bottom: 0 };   // v5.4.62：最近一次「窗口四角」（画面裁切 / 新文档重注入用）
+const viewClipState = new WeakMap();           // v5.4.62：view -> { key, css, seq }
 const configuredSessions = new WeakSet();
 
 function safeLog(log, level, evt, obj) {
@@ -226,11 +230,54 @@ function scheduleLayout(win, view) {
   layoutTimer = setTimeout(() => { layoutTimer = null; layout(win, view); }, 60);
 }
 
+// v5.4.62：「窗口四角」同时裁切 CRD 画面（顶部菜单栏 / 底部 Dock 所在内容区）的四角。
+// 仅注入无副作用的视觉规则（clip-path，user origin），不注入脚本、不读页面数据。
+function applyViewClip(view, rt, rb, log) {
+  try {
+    const top = Math.max(0, Math.round(Number(rt) || 0));
+    const bot = Math.max(0, Math.round(Number(rb) || 0));
+    lastViewCorners = { top, bottom: bot };
+    if (process.platform !== 'win32') return;
+    if (!view || !view.webContents || view.webContents.isDestroyed()) return;
+    const wc = view.webContents;
+    const css = (top || bot)
+      ? `html{clip-path:inset(0 round ${top}px ${top}px ${bot}px ${bot}px)!important}`
+      : '';
+    const prev = viewClipState.get(view) || { key: null, css: '', seq: 0 };
+    if (prev.css === css) return;
+    const seq = prev.seq + 1;
+    const prevKey = prev.key;
+    viewClipState.set(view, { key: null, css, seq });
+    const commit = () => {
+      try {
+        if (wc.isDestroyed() || !css) return;
+        Promise.resolve(wc.insertCSS(css, { cssOrigin: 'user' })).then((key) => {
+          if (!key) return;
+          const cur = viewClipState.get(view);
+          if (!cur || cur.seq !== seq) { try { Promise.resolve(wc.removeInsertedCSS(key)).catch(() => {}); } catch (_) {} return; }
+          viewClipState.set(view, { key, css, seq });
+          safeLog(log, 'info', 'crd.view.clip', { top, bottom: bot });
+        }).catch(() => {});
+      } catch (_) {}
+    };
+    if (prevKey) {
+      try { Promise.resolve(wc.removeInsertedCSS(prevKey)).catch(() => {}).then(commit); } catch (_) { commit(); }
+    } else {
+      commit();
+    }
+  } catch (_) {}
+}
+
 function applyWinShape(win, opts) {
   try {
     if (!win || win.isDestroyed()) return;
-    if (process.platform !== 'win32' || typeof win.setShape !== 'function') return;
-    if (win.isFullScreen() || fsState) { try { win.setShape([]); } catch (_) {} return; }
+    const log = opts && opts.log;
+    if (win.isFullScreen() || fsState) {
+      try { if (process.platform === 'win32' && typeof win.setShape === 'function') win.setShape([]); } catch (_) {}
+      applyViewClip(crdView, 0, 0, log);
+      safeLog(log, 'info', 'crd.win.shape', { fullscreen: true });
+      return;
+    }
     let corners = { top: 20, bottom: 20 };
     try {
       if (opts && typeof opts.getCorners === 'function') {
@@ -246,6 +293,9 @@ function applyWinShape(win, opts) {
     const H = Math.max(1, Math.round(__cb.height));
     const rt = Math.min(corners.top, Math.floor(Math.min(W, H) / 2));
     const rb = Math.min(corners.bottom, Math.floor(Math.min(W, H) / 2));
+    // v5.4.62：画面（菜单栏 / Dock）四角也按「窗口四角」裁切；再按平台套原生窗口轮廓
+    applyViewClip(crdView, rt, rb, log);
+    if (process.platform !== 'win32' || typeof win.setShape !== 'function') return;
     const rects = [];
     if (!rt && !rb) {
       rects.push({ x: dx, y: dy, width: W, height: H });
@@ -263,7 +313,23 @@ function applyWinShape(win, opts) {
       band(rb, true);
     }
     win.setShape(rects);
+    safeLog(log, 'info', 'crd.win.shape', { top: rt, bottom: rb, W, H, n: rects.length });
   } catch (_) {}
+}
+
+/**
+ * 设置变更（窗口四角预览/保存）后重新套用窗口轮廓。
+ * @param {{top:number,bottom:number}} [corners] 未传则按创建时的 getCorners() 重新读取
+ */
+function refreshShape(corners) {
+  try {
+    if (!crdWindow || crdWindow.isDestroyed()) return false;
+    const o = (corners && typeof corners === 'object')
+      ? { getCorners: () => corners, log: (lastShapeOpts && lastShapeOpts.log) || undefined }
+      : lastShapeOpts;
+    applyWinShape(crdWindow, o);
+    return true;
+  } catch (_) { return false; }
 }
 
 function makePromptExternal(win, desc, log) {
@@ -343,6 +409,7 @@ function openCrdWindow(desc, opts) {
   }
 
   const log = opts && opts.log;
+  lastShapeOpts = opts || null;
   const crdSession = configureCrdSession(desc, log);
   const geo = loadGeo(desc.session_key);
   const width = geo ? geo.width : desc.window_size.width;
@@ -407,6 +474,18 @@ function openCrdWindow(desc, opts) {
   shellBarHeight = 34;
 
   const wc = view.webContents;
+  // v5.4.62：新文档就绪后重新注入画面四角裁切（insertCSS 只作用于当前文档），
+  // 并把画面底色改透明，让裁出的画面角露出壳页/桌面，与其他应用的圆角观感一致。
+  try {
+    wc.on('dom-ready', () => {
+      try {
+        try { view.setBackgroundColor('#00000000'); } catch (_) {}
+        const cur = viewClipState.get(view);
+        if (cur) viewClipState.set(view, { key: null, css: '', seq: cur.seq + 1 });
+        applyViewClip(view, lastViewCorners.top, lastViewCorners.bottom, log);
+      } catch (_) {}
+    });
+  } catch (_) {}
   if (shouldUseChromeUaFallback()) {
     try { wc.setUserAgent(buildChromeUa()); } catch (_) {}
   }
@@ -580,6 +659,7 @@ module.exports = {
   openCrdWindow,
   focusIfExists,
   getCrdWindow,
+  refreshShape,
   isAllowedUrl,
   buildChromeUa,
   ALLOW_HOSTS,

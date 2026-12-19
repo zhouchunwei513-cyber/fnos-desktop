@@ -17,7 +17,7 @@
 
 const { dialog, shell } = require('electron');
 const { resolveLaunchDescriptor, DEFAULT_TIMEOUT } = require('./fpk-launch-resolver');
-const { openCrdWindow, getCrdWindow } = require('./crd-window');
+const { openCrdWindow, getCrdWindow, refreshShape } = require('./crd-window');
 
 const ROOT_PATHS = new Set(['', '/', '/index.html']);
 const APPV_COMMON_PORTS = new Set([80, 443, 5666, 5667]);
@@ -218,6 +218,7 @@ function interceptCreateAppWindow(ctx) {
 
 module.exports = {
   interceptCreateAppWindow,
+  refreshShape,
   candidateFromUrl,
   isPrivateOrLocalHost,
   isKnownNasHost,

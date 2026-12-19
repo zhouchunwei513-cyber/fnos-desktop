@@ -1,3 +1,20 @@
+## 5.4.62（2026-12-19）
+
+- 修（用户反馈，承 5.4.61）：谷歌 Mac 远程（CRD）专用窗「窗口四角」现在同时裁切内容画面四角
+  - 现象：窗口外轮廓（标题栏顶角 / 画面底角）已跟「窗口四角」变圆，但远程画面顶部（macOS 菜单栏左右上角）仍是直角；用户要求「大圆角 → 画面上两角也要 20px 圆角」。
+  - 根因：CRD 画面是独立 `WebContentsView` 原生图层，窗口 `win.setShape()` 只裁 BrowserWindow 外轮廓；壳页/页面 CSS `clip-path` 又裁不到该图层。
+  - 修：`crd-window.js` 新增 `applyViewClip()` —— 按「窗口四角」语义（大圆角 20 / 小圆角 10 / 半圆角上直下圆 / 直角 0）向 CRD 页面注入一条纯视觉 `clip-path: inset(0 round <top> <top> <bottom> <bottom>)`（user origin）；`applyWinShape()` 与全屏切换时同步更新，文档 `dom-ready` 后重注入；画面底色改透明（`#00000000`），裁出的角露出壳页/桌面，观感与其它应用一致。不注入脚本、不读取页面数据。
+
+## 5.4.61（2026-12-19）
+
+- 修（用户反馈）：谷歌 Mac 远程（CRD）专用窗「窗口四角」设置不生效
+  - 根因 1：`crd-window.js` 的 `applyWinShape()` 上沿取「标题栏四角」（barCorner）、下沿取「窗口四角」（winCorner），与其它窗口的同一套语义不一致（其它窗口窗口轮廓**只**跟「窗口四角」：round-* 四角圆 / half-* 上直下圆 / square 四角直角；「标题栏四角」只管标题栏自身圆角）。
+  - 根因 2：`win.setShape()` 只在建窗 / move / resize / show 时套用；在偏好设置里改「窗口四角」（实时预览或保存）只广播给渲染层改页面 CSS，CRD 内容区是独立 `WebContentsView` 原生图层，页面 clip 裁不到它 → 不改窗口形状就必须重开窗才变。
+  - 修：main.js 新增 `__crdWinCorners(st)`（与 titlebar-inject 同语义），`__crdDispatchContext.getCorners()` 改用它；`settings:preview-titlebar` 与 `settings:set-ui-options` 处理里调用 `__crdDispatch.refreshShape(...)` 立即重套 `win.setShape`；`crd-window.js` 记录 `lastShapeOpts`、导出 `refreshShape()`，并在 `applyWinShape` 加 `crd.win.shape` 日志（top/bottom/W/H/n）。
+  - 文件：`src/main/crd/crd-window.js`、`src/main/crd/crd-dispatch.js`、`main.js`。
+- 修（同 5.4.61 补漏）：预览「窗口四角」点选后，CRD 专用窗只变一瞬——任何 resize/move/restore/show 触发的 relayout 都会经 `getCorners()` 读 `loadSettings()` 已保存值重新套 `setShape`，把预览值冲回；关设置页（未保存）也不回滚 CRD 形状。
+  - 修：`main.js` 新增模块级 `__crdPreviewCorners`，`__crdDispatchContext.getCorners()` 优先返回预览值；`settings:preview-titlebar` 记录预览值并 `refreshShape`；`settings:set-ui-options` 保存后清空预览值；`settingsWindow.on('closed')` 若仍有预览值则清空并恢复已保存的窗口四角。
+
 ## 5.4.60（2026-12-18）
 
 - 新增（用户需求）：**谷歌 Mac 远程（CRD）FPK 集成** —— 点击 FPK 应用（入口 URL 指向独立服务端口）时先 `GET /api/launch`（1500ms 超时）探测；`launch_mode === 'electron_crd'` → 打开 CRD 专用窗口（透明壳 BrowserWindow 复用 `titlebar-inject.js` 自绘标题栏 + `WebContentsView` 装载 Google CRD 页面，独立持久分区 `persist:<session_key>`、单例 restore/focus、权限白名单、不注入脚本）；其余（失败/超时/404/非该模式）原样回退原 `createAppWindow`。

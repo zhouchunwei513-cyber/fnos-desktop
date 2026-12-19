@@ -3226,6 +3226,16 @@ function __cornerRadius(v) {
 // 是否为「半圆角」形态（标题栏：上圆下直；窗口：上直下圆）
 function __cornerIsHalf(v) { return __cornerNorm(v).indexOf('half') === 0; }
 
+// v5.4.61：「窗口四角」与 titlebar-inject 同一套语义（round=四角圆；half=上直下圆），
+// 折算成窗口轮廓上/下圆角半径，供 CRD 专用窗等需要原生 setShape 的窗口使用。
+function __crdWinCorners(st) {
+  const n = __cornerNorm(st && st.winCorner);
+  if (n === 'square') return { top: 0, bottom: 0 };
+  const r = n.indexOf('small') >= 0 ? 10 : 20;
+  const half = n.indexOf('half') === 0;
+  return { top: half ? 0 : r, bottom: r };
+}
+
 function loadSettings() {
   if (cachedSettings) return cachedSettings;
   let raw = {};
@@ -7626,6 +7636,13 @@ function createSettingsWindow() {
     // 关闭设置页后重新注册快捷键
     registerGlobalShortcuts();
     try { refreshMpvLayer(); } catch (_) {}
+    // v5.4.61：关设置页（未保存的预览）→ CRD 专用窗恢复已保存的窗口四角
+    try {
+      if (__crdPreviewCorners) {
+        __crdPreviewCorners = null;
+        if (__crdDispatch && typeof __crdDispatch.refreshShape === 'function') __crdDispatch.refreshShape(__crdWinCorners(loadSettings() || {}));
+      }
+    } catch (_) {}
   });
   return settingsWindow;
 }
@@ -9898,6 +9915,11 @@ try {
   try { fnosLog('warn', 'crd', 'crd.dispatch.require-failed', { err: String((e && e.message) || e).slice(0, 160) }); } catch (_) {}
 }
 
+// v5.4.61：CRD 专用窗的「预览中的窗口四角」——设置页点预览后立即生效；
+// 之后任何 relayout/move/resize/restore 都沿用预览值，不被已保存值冲回；
+// 保存时清空（落盘生效），关闭设置窗（未保存）时清空并恢复已保存值。
+let __crdPreviewCorners = null;
+
 function __crdDispatchContext(url, opts) {
   return {
     url,
@@ -9906,10 +9928,7 @@ function __crdDispatchContext(url, opts) {
     log: (level, tag, evt, obj) => { try { fnosLog(level || 'info', tag || 'crd', evt || '', obj || {}); } catch (_) {} },
     getMainWindow: () => { try { return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null; } catch (_) { return null; } },
     getCorners: () => {
-      try {
-        const st = loadSettings() || {};
-        return { top: __cornerRadius(st.barCorner), bottom: __cornerRadius(st.winCorner) };
-      } catch (_) { return { top: 20, bottom: 20 }; }
+      try { return __crdPreviewCorners || __crdWinCorners(loadSettings() || {}); } catch (_) { return { top: 20, bottom: 20 }; }
     },
     resolveSyncUrl: (anchor) => {
       try { const q = __appCenterUrlCache && __appCenterUrlCache.get ? __appCenterUrlCache.get(anchor) : ''; if (q) return String(q); } catch (_) {}
@@ -19236,7 +19255,14 @@ ipcMain.handle('settings:preview-titlebar', async (_e, opts) => {
     // 渲染层收到后无值可改，于是「点直角不即时生效」；这里按需带上（不带时保持现状不动）。
     // v3.0.74：四角新增 half（半圆角）——上两角圆、下两角直角
     if (opts && opts.barCorner) tbPayload.barCorner = __cornerNorm(opts.barCorner);
-    if (opts && opts.winCorner) tbPayload.winCorner = __cornerNorm(opts.winCorner);
+    if (opts && opts.winCorner) {
+      tbPayload.winCorner = __cornerNorm(opts.winCorner);
+      // v5.4.61：CRD 专用窗的窗口轮廓走原生 setShape，跟随预览即时刷新（并记住预览态，后续 relayout 不冲回）
+      try {
+        __crdPreviewCorners = __crdWinCorners({ winCorner: tbPayload.winCorner });
+        if (__crdDispatch && typeof __crdDispatch.refreshShape === 'function') __crdDispatch.refreshShape(__crdPreviewCorners);
+      } catch (_) {}
+    }
     // v3.0.76：透明度滑块拖动即时预览（只广播、不落盘，点「保存界面设置」才持久化）
     if (opts && opts.uiTransparentAlpha != null && Number.isFinite(Number(opts.uiTransparentAlpha))) {
       tbPayload.uiTransparentAlpha = Math.max(0, Math.min(100, Math.round(Number(opts.uiTransparentAlpha))));
@@ -19575,6 +19601,11 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     cachedSettings.uiTransparentAlpha = uiTransparentAlpha;
     cachedSettings.barCorner = barCorner;
     cachedSettings.winCorner = winCorner;
+    // v5.4.61：窗口四角保存后刷新 CRD 专用窗的原生 setShape（预览态转正、清空）
+    try {
+      __crdPreviewCorners = null;
+      if (__crdDispatch && typeof __crdDispatch.refreshShape === 'function') __crdDispatch.refreshShape(__crdWinCorners({ winCorner }));
+    } catch (_) {}
     // v3.0.70/75：点播 MPV 圆角跟随「窗口四角」三档；电视直播窗另看「标题栏四角」
     try { if (MpvPlayerMod && typeof MpvPlayerMod.setCornerStyle === 'function') MpvPlayerMod.setCornerStyle(__cornerNorm(winCorner), __cornerNorm(barCorner)); } catch (_) {}
     {

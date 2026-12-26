@@ -1868,27 +1868,47 @@ class WeChatBridge {
 
 // —— 主进程侧登记表 ——
 const bridges = new Map(); // winId -> WeChatBridge
+const starting = new Map(); // winId -> Promise（v5.4.66：并发 startFor 去重，防止同一窗口挂两个桥）
 let __lastDiscoverFail = null;   // v5.7：最近一次发现侧车失败（给助手面板显示原因）
 
 async function startFor(win, host, opts = {}) {
+  let p = null;
   try {
     if (!win || win.isDestroyed()) return null;
-    if (bridges.has(win.id)) return bridges.get(win.id);
-    const found = await discover(host, opts.apiPort);
-    if (!found) {
-      __lastDiscoverFail = { ts: Date.now(), host: String(host || ''), message: '找不到 NAS 上的微信服务端口（6082 起）' };
-      log('warn', 'bridge.discover-fail', { host });
-      return null;
-    }
-    __lastDiscoverFail = null;
-    const b = new WeChatBridge(win, host, found.apiPort);
-    bridges.set(win.id, b);
-    b.start();
-    win.on('closed', () => {
-      try { b.stop(); } catch (_) {}
-      bridges.delete(win.id);
-    });
-    return b;
+    const key = win.id;
+    if (bridges.has(key)) return bridges.get(key);
+    // v5.4.66：did-finish-load 与 粘贴/拖入/面板 等 IPC 会同时调 startFor；discover 是异步的，
+    // 以前检查在 await 之前 → 两个调用方都通过检查 → 同窗挂两个桥（发送文件弹两个本机文件框、
+    // 同一文件上传/发送两次、剪贴板图片发两次、收到文件卡片/落盘双份）。这里用 starting 表共享在途 Promise。
+    if (starting.has(key)) return starting.get(key);
+    p = (async () => {
+      try {
+        const found = await discover(host, opts.apiPort);
+        if (!found) {
+          __lastDiscoverFail = { ts: Date.now(), host: String(host || ''), message: '找不到 NAS 上的微信服务端口（6082 起）' };
+          log('warn', 'bridge.discover-fail', { host });
+          return null;
+        }
+        __lastDiscoverFail = null;
+        if (win.isDestroyed()) return null;
+        if (bridges.has(key)) return bridges.get(key);   // discover 期间已被别的路径建好
+        const b = new WeChatBridge(win, host, found.apiPort);
+        bridges.set(key, b);
+        b.start();
+        win.on('closed', () => {
+          try { b.stop(); } catch (_) {}
+          if (bridges.get(key) === b) bridges.delete(key);
+        });
+        return b;
+      } catch (e) {
+        log('warn', 'bridge.start-throw', { err: String(e && e.message) });
+        return null;
+      } finally {
+        if (starting.get(key) === p) starting.delete(key);
+      }
+    })();
+    starting.set(key, p);
+    return p;
   } catch (e) {
     log('warn', 'bridge.start-throw', { err: String(e && e.message) });
     return null;

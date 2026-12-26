@@ -1,3 +1,10 @@
+## 5.4.66（2026-12-26）
+
+- 修（用户 09:48「拖拽、复制、点发送文件按钮还是有问题」）：**同一微信窗口挂了两个 WeChatBridge 实例**——`startFor()` 的 `bridges.has(win.id)` 幂等检查在 `await discover()` 之前，did-finish-load 与粘贴/拖入/面板等 IPC 并发进来时两边都通过检查 → 同窗建两个桥（Map 后者覆盖前者，前一个定时器仍在跑）。
+  - 现象（单位机 09:40-09:42 日志实证）：`pick.pending` ×2（点「发送文件」弹两个本机文件选择框）、同一 fpk 上传两次（32.2s/35.1s）、剪贴板图片 `clip.image-to-wechat` 两次（09:36:50/53）、`card.show`×2、`handoff.open`×2 落盘双份；第一个 fpk 的 /api/send 被侧车对话框自动化拖 55s 后 502 失败，排队连带后续 xls 复制 50s 才送出、用户重按 Ctrl+V 又发第二份（09:41:49/09:42:00 各 200）。
+  - 修：`wechat-bridge.js` 新增 `starting`（winId → 在途 Promise）表，`startFor()` 并发调用共享同一个 discover+建桥 Promise；discover 返回后若窗口已毁/已有桥直接复用；closed 回调删 Map 时比对实例。
+- 文件：`wechat-bridge.js`、`package.json`。
+
 ## 5.4.65（2026-12-25）
 
 - 增强（用户「运行日志要记录所有的操作」，配合侧车 v5.12.5）：「导出运行日志」新增两段

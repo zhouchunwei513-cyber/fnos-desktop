@@ -1,3 +1,11 @@
+## 5.4.68（2026-12-26）
+
+- 修（用户 16:30 转来徐涛机 fnos 日志：打开微信出现「未指定应用，请传入 ?anchor=encodedAnchor 或 ?url=encodedUrl 参数」）：
+  - 根因（徐涛机 fnos-2026-12-26.log 实证，14:59:54–15:00:09 应用短暂离线 ~15s）：6081 短时拒连 `-102` → `appwin.conn-fallback30` 把窗口回退到 `http://<nas>:5666/appview?anchor=ext%3A192.168.1.192%3A6080` → fnOS 的 appview 页不认 `ext:` 这种 anchor → 显示「未指定应用」；**这个回退页加载成功后被 `did-finish-load` 的 `__okurl2Set` 记成「成功地址」**（`ok-url.v2.json`）→ 之后每次打开 `resolve.v2` 都选这条 memo（07:02/07:13/07:21/07:29 共 8 次 `kind=nas-path src=memo`，候选里明明有 `raw=https://192.168.1.192:6081/`）——哪怕应用 15:00:09 就恢复了，也一直停在「未指定应用」。
+  - 修 4 处（main.js）：① `did-finish-load` 的 okurl2 记忆写入不再记录 `appview?anchor=ext:` URL；② `__resolveAppEntry` 候选直接丢弃 `appview?anchor=ext:`（`drops: appview-ext-anchor`，老机器上已被污染的 memo 自愈）；③ appview 坏页判定正则加「未指定应用」；④ `conn-fallback30` 对 `ext:` 应用不再回退 appview，改为错误页（带「重新加载」，URL 仍是原地址）。
+- 增强（用户 17:51「watch.log / sidecar.log 是 NAS 微信的日志吗，能做到微信助手的操作日志里导出吗」）：「导出运行日志」新增 `[9] NAS 端微信应用自身日志`——`GET <侧车>/api/nas/log?name=watch.log|info.log|sidecar.out&lines=200`（侧车 v5.12.10 新端点，白名单只读，读 `$PKGVAR/{watch.log,info.log,sidecar.out}`）；`sidecar.log` 本来就在 `[5] 侧车服务日志`。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.67（2026-12-26）
 
 - 修（用户 16:05「大文件拖拽到本机失败」/ 16:09「确认信号是拖出客户端窗口，现在拖一下就中转」）：

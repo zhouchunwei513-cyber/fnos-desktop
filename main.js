@@ -8463,6 +8463,13 @@ function __resolveAppEntry(rawUrl, appId) {
     let chosen = null;
     for (const c of cands) {
       const k = __classifyTarget(c.url);
+      // v5.4.68：第三方应用的 appview?anchor=ext:... 是「未指定应用」空页（fnOS appview 只认自家 appId）。
+      // 这种候选一律丢弃——2026-12-26 实锤：一次 15s 断线把 appview 回退页写进 memo 后，
+      // 之后每次打开都选它，永久停在「未指定应用」，哪怕应用早已恢复。
+      if (k === 'nas-path' && /\/appview\?[^#]*\banchor=ext(%3A|:)/i.test(String(c.url))) {
+        drops.push({ url: c.url, reason: 'appview-ext-anchor' });
+        continue;
+      }
       let host = '', port = '';
       try { const pu = new URL(c.url); host = pu.hostname; port = pu.port || ''; } catch (_) {}
       const live = (() => { try { const lu = new URL(String(__liveOriginBase() || '')); return { host: lu.hostname, port: lu.port || '' }; } catch (_) { return { host: '', port: '' }; } })();
@@ -8919,7 +8926,11 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
           try {
         const __aidD = String((win && win.__fnAppId) || '');
         const __uD = String((win && !win.isDestroyed() && win.webContents.getURL()) || '');
-        if (__aidD && /^https?:/i.test(__uD) && !__isDeepLinkUrl(__uD)) __okurl2Set(__aidD, __uD);
+        // v5.4.68：appview?anchor=ext:... 对第三方应用是「未指定应用」空页（fnOS appview 只认自家 appId），
+        // 绝不能当「成功地址」记进 ok-url 记忆——2026-12-26 实锤：一次 15s 断线回退到它会话后，
+        // 之后每次打开都被这条记忆顶掉，永久停在「未指定应用」。
+        const __uExtAvD = /\/appview\?[^#]*\banchor=ext(%3A|:)/i.test(__uD);
+        if (__aidD && /^https?:/i.test(__uD) && !__isDeepLinkUrl(__uD) && !__uExtAvD) __okurl2Set(__aidD, __uD);
       } catch (_) {}
       require('./logger.js').log('info', 'appwin', 'appwin.load.done', { params: { winId: win.id, ms: __ms, url: String(win.webContents.getURL() || '').slice(0, 140), appId: String(win.__fnAppId || '').slice(0, 100), source: String(win.__fnSource || '') } }, __RUN_MODE);
           // v5.3.15：微信应用窗加载完成 → 启动「微信本机对接」桥（收文件/剪贴板图片/发送文件/窗口找回）
@@ -11507,7 +11518,14 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
                 let __aid30 = '';
                 try { __aid30 = String((opts && (opts.appId || opts.name)) || __appLabel || ''); } catch (_) {}
                 const __av30 = __aid30 ? __appviewFallbackUrl(__aid30) : '';
-                if (__av30 && __av30 !== String(url || '')) {
+                // v5.4.68：第三方应用（appId 形如 ext:host:port）没有 fnOS appview 入口——回退到
+                // /appview?anchor=ext%3A... 只会得到「未指定应用」空页（2026-12-26 徐涛机实锤），
+                // 且该页加载成功还会被记成「成功地址」。不再回退，直接给错误页（带「重新加载」，URL 仍是原地址）。
+                if (/^ext:/i.test(__aid30)) {
+                  win.__fnConnSwap30 = true;
+                  try { require('./logger.js').log('warn', 'appwin', 'appwin.conn-fallback30.skip', { params: { winId: win.id, app: __aid30.slice(0, 60), code: code, reason: 'ext-app' } }, __RUN_MODE); } catch (_) {}
+                  try { __fnShowErrPage(win, { app: __appLabel || __aid30, url: String(url || ''), retryUrl: String(url || ''), code: code, desc: String(desc || ''), kind: 'network' }); } catch (_) {}
+                } else if (__av30 && __av30 !== String(url || '')) {
                   win.__fnConnSwap30 = true;
                   try { require('./logger.js').log('warn', 'appwin', 'appwin.conn-fallback30', { params: { winId: win.id, app: __aid30.slice(0, 60), code: code, from: String(url || '').slice(0, 120), to: __av30.slice(0, 120) } }, __RUN_MODE); } catch (_) {}
                   setTimeout(() => { try { if (!win.isDestroyed()) win.loadURL(__av30); } catch (_) {} }, 120);
@@ -11540,7 +11558,7 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
               // v3.0.30（问题3）：判据补充——appview 页只要已有实质内容（文字>600 或含可视嵌入元素/object/embed）
               // 就算可用，不再因为文案里恰好有"未安装"三字而误判为坏入口来回跳；
               // 同时把 bodyLen / hasEmbed / isLogin 一起回传，日志能直接看出是"真坏"还是"误判"。
-              win.webContents.executeJavaScript("(function(){try{var t=(document.body?document.body.innerText:'')||'';var u=String(location.href||'');var ln=t.replace(/\\s+/g,'').length;var login=/\\/login|\\/signin/i.test(u)?1:0;if(u.indexOf('/appview')>=0){var st=/\u4e0d\u5b58\u5728\u6216\u672a\u5b89\u88c5|\u672a\u5b89\u88c5|\u5e94\u7528\u4e0d\u5b58\u5728/.test(t);var ha=!!document.querySelector('webview,iframe,object,embed,[id*=app],[class*=app]');return [(st&&!ha&&ln<600)?1:0,ln,ha?1:0,login]}var bad=/\u4e0d\u5b58\u5728?\u6216\u672a\u5b89\u88c5|\u672a\u5b89\u88c5|Not Found|404|\u9875\u9762\u4e0d\u5b58\u5728|\u65e0\u6cd5\u627e\u5230|\u6ca1\u6709\u627e\u5230|\u65e0\u6cd5\u8bbf\u95ee/i.test(t);return [bad?1:0,ln,0,login]}catch(_){return [-1,0,0,0]}})()")
+              win.webContents.executeJavaScript("(function(){try{var t=(document.body?document.body.innerText:'')||'';var u=String(location.href||'');var ln=t.replace(/\\s+/g,'').length;var login=/\\/login|\\/signin/i.test(u)?1:0;if(u.indexOf('/appview')>=0){var st=/\u4e0d\u5b58\u5728\u6216\u672a\u5b89\u88c5|\u672a\u5b89\u88c5|\u5e94\u7528\u4e0d\u5b58\u5728|\u672a\u6307\u5b9a\u5e94\u7528/.test(t);var ha=!!document.querySelector('webview,iframe,object,embed,[id*=app],[class*=app]');return [(st&&!ha&&ln<600)?1:0,ln,ha?1:0,login]}var bad=/\u4e0d\u5b58\u5728?\u6216\u672a\u5b89\u88c5|\u672a\u5b89\u88c5|Not Found|404|\u9875\u9762\u4e0d\u5b58\u5728|\u65e0\u6cd5\u627e\u5230|\u6ca1\u6709\u627e\u5230|\u65e0\u6cd5\u8bbf\u95ee/i.test(t);return [bad?1:0,ln,0,login]}catch(_){return [-1,0,0,0]}})()")
                 .then((__r30) => {
                   let bad = Array.isArray(__r30) ? (__r30[0] === 1) : !!__r30;
                   const __len30 = Array.isArray(__r30) ? (__r30[1] || 0) : -1;
@@ -15448,6 +15466,20 @@ try {
         L.push('累计 ' + __wxIpcLog.length + ' 条（环形保留 400）：');
         for (const it of ipcArr) L.push(JSON.stringify(it));
       } catch (e) { L.push('(读取 IPC 日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [9] NAS 端微信应用自身日志（看门狗 watch.log / 主控 info.log / *.out，最近各 200 行） ----');
+      try {
+        if (base) {
+          for (const nm of ['watch.log', 'info.log', 'sidecar.out']) {
+            L.push('>>> ' + nm);
+            try {
+              const r = await fetch(base + '/api/nas/log?name=' + encodeURIComponent(nm) + '&lines=200');
+              const j = await r.json();
+              L.push(j && j.ok ? String(j.lines || '(空)') : ('(未取到: ' + JSON.stringify(j).slice(0, 200) + ')'));
+            } catch (e2) { L.push('(读取 ' + nm + ' 失败: ' + String((e2 && e2.message) || e2) + ')'); }
+          }
+        } else L.push('(无桥接：拿不到侧车地址)');
+      } catch (e) { L.push('(读取 NAS 应用日志失败: ' + String((e && e.message) || e) + ')'); }
       L.push('');
       L.push('================ 结束 ================');
       const content = L.join('\n');

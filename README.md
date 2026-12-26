@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.67-blue)
+![version](https://img.shields.io/badge/version-5.4.68-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.67**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.68**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.67-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.68-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,12 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.67（当前）
+### v5.4.68（当前）
+
+- **「未指定应用」修复**（徐涛机应用短暂离线 ~15s 后一直停在未指定应用）：`appview?anchor=ext:` 回退页不再写入成功地址 memo、候选直接丢弃（老机器污染 memo 自愈）、坏页判定加「未指定应用」、`ext:` 应用不再回退 appview 改为带「重新加载」的错误页
+- **运行日志新增 `[9]` NAS 端微信应用日志**：`watch.log` / `info.log` / `sidecar.out`（侧车 v5.12.10 `/api/nas/log`，只读白名单）
+
+### v5.4.67
 
 - **拖拽发文件体验**：气泡 size（如 `142.4M`）正确解析、缓存判定近似大小、并发下载去重；首次拖出未缓存不再假装成功，提示「已下到本机，再拖一次就秒出」；拖出触发改为指针出客户端窗口
 - **修复同一微信窗口挂两个 WeChatBridge**（`startFor` 并发竞态）：点「发送文件」弹两个选择框、同一文件传两次等问题

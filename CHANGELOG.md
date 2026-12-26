@@ -1,3 +1,11 @@
+## 5.4.67（2026-12-26）
+
+- 修（用户 16:05「大文件拖拽到本机失败」/ 16:09「确认信号是拖出客户端窗口，现在拖一下就中转」）：
+  - `wechat-bridge.js`：`parseSizeBytes()` 解析气泡 size 人类可读串（"142.4M"）——原来 parseInt("142.4M")=142，缓存永不命中 → 149MB 每次重下 25s；缓存判定改近似大小（±max(64KB,2%)）；`fetchMsgFile` 加 `__msgFileInflight` 去重。
+  - `main.js` wechat:drag-out：`finish()` 记耗时；首次下载 >1.2s（未缓存）不再假装成功 → `done({ok:false, reason:'ready', err:'文件已下到本机（NMB），再拖一次就秒出 ✓'})`，且不发失败通知。
+  - `fnos-drop.js`（wechat-lx webroot 同版）：拖出触发条件改为指针出客户端窗口（视口外）+ window pointermove / documentElement mouseleave 兜底。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`。
+
 ## 5.4.66（2026-12-26）
 
 - 修（用户 09:48「拖拽、复制、点发送文件按钮还是有问题」）：**同一微信窗口挂了两个 WeChatBridge 实例**——`startFor()` 的 `bridges.has(win.id)` 幂等检查在 `await discover()` 之前，did-finish-load 与粘贴/拖入/面板等 IPC 并发进来时两边都通过检查 → 同窗建两个桥（Map 后者覆盖前者，前一个定时器仍在跑）。

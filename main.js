@@ -15052,7 +15052,7 @@ try {
     try { sender = evt.sender; } catch (_) {}
     const done = (p) => {
       try {
-        if (p && p.ok === false) {
+        if (p && p.ok === false && p.reason !== 'ready') {
           const why = String(p.err || p.reason || '未知原因');
           __wxNotify('飞牛版微信 · 拖出失败', why.slice(0, 120) + (p.hint ? '。' + p.hint : ''));
         }
@@ -15075,11 +15075,20 @@ try {
         __wxLog('info', 'drag.probe', { rx, ry, n: items.length, hit: hit ? hit.name : '' });
         const finish = async (fileName, fileSize) => {
           stage({ name: fileName, stage: '正在准备文件…' });
+          const t0 = Date.now();
           const fd = await bm.fetchMsgFile(fileName, fileSize);
           if (!fd || !fd.ok) {
             __wxLog('warn', 'drag.fetch-fail', { name: fileName, err: String((fd && fd.err) || '') });
             const c = __wxClassifyFail('dragout', { err: (fd && (fd.reason || fd.err)) || '', status: (fd && fd.status) || 0 });
             return done({ ok: false, cx, cy, name: fileName, reason: 'fetch', err: (fd && fd.reason) || c.err, hint: (fd && fd.hint) || c.hint, level: (fd && fd.level) || c.level });
+          }
+          const ms = Date.now() - t0;
+          // v5.12.9（2026-12-26 用户）：大文件首次拖出要先把整个文件下到本机（~25s），等下载完鼠标早松了，
+          // 这时再 startDrag 必失败 —— 不再假装「成功」，直接告诉用户已缓存好、再拖一次就秒出。
+          if (!fd.cached && ms > 1200) {
+            const mb = Math.max(1, Math.round((fd.bytes || 0) / 1048576));
+            __wxLog('info', 'drag.ready', { name: fileName, ms, bytes: fd.bytes || 0 });
+            return done({ ok: false, cx, cy, name: fileName, reason: 'ready', err: '文件已下到本机（' + mb + 'MB），再拖一次就秒出 ✓', hint: '' });
           }
           __wxLog('info', 'drag.start', { name: fileName, path: fd.path, bytes: fd.bytes });
           stage({ name: fileName, stage: '松手放到桌面即可' });

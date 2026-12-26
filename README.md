@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.65-blue)
+![version](https://img.shields.io/badge/version-5.4.67-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.65**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.67**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.65-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.67-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,16 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.65（当前）
+### v5.4.67（当前）
+
+- **拖拽发文件体验**：气泡 size（如 `142.4M`）正确解析、缓存判定近似大小、并发下载去重；首次拖出未缓存不再假装成功，提示「已下到本机，再拖一次就秒出」；拖出触发改为指针出客户端窗口
+- **修复同一微信窗口挂两个 WeChatBridge**（`startFor` 并发竞态）：点「发送文件」弹两个选择框、同一文件传两次等问题
+
+### v5.4.66
+
+- 修 `startFor()` 并发竞态：`starting` 表共享同一在途 Promise（did-finish-load 与 IPC 并发时不再建两个桥）
+
+### v5.4.65
 
 - **运行日志更全**：导出运行日志新增 `[7]` 微信窗口盾（winlock）日志与 `[8]` 主进程 `wechat:*` IPC 调用时间线（环形 400 条，含耗时/参数摘要）
 

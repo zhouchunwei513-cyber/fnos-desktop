@@ -2255,6 +2255,16 @@ async function saveBubble(x, y) {
 
 /** v5.4.9：把远端某条消息文件下载到本机临时目录（供 webContents.startDrag 用）
  *  v5.6：流式进度 + 完成/失败回执（wechat:xfers kind:'download' via:'dragout'） */
+/** v5.12.9（2026-12-26）：气泡 size 是人类可读串（"142.4M"）——原来 parseInt → 142，
+ *  缓存永远不命中（149MB 每次重下 25s，拖出必失败）。解析成近似字节数，比较时留 2% 容差。 */
+function parseSizeBytes(s) {
+  if (typeof s === 'number' && isFinite(s)) return Math.max(0, Math.round(s));
+  const m = String(s == null ? '' : s).trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*([KMGTP])?i?B?$/i);
+  if (!m) return 0;
+  const mul = { '': 1, K: 1024, M: 1048576, G: 1073741824, T: 1099511627776, P: 1125899906842624 }[(m[2] || '').toUpperCase()] || 1;
+  return Math.round(parseFloat(m[1]) * mul);
+}
+const __msgFileInflight = new Map();
 async function fetchMsgFile(name, size) {
   const br = anyBridge();
   if (!br) { const c = classifyFailure('dragout', { reason: 'no-bridge' }); return { ok: false, reason: c.err, hint: c.hint, level: c.level }; }
@@ -2265,34 +2275,42 @@ async function fetchMsgFile(name, size) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
   const dst = path.join(dir, nm);
   let want = 0;
-  try { want = parseInt(String(size || '0'), 10) || 0; } catch (_) {}
+  try { want = parseSizeBytes(size); } catch (_) {}
+  const ikey = dst.toLowerCase();
+  const infl = __msgFileInflight.get(ikey);
+  if (infl) return infl;
   const win = br.win || null;
   const xid = 'drag-' + nm;
   const emit = (extra) => sendXfers(win, Object.assign({ id: xid, kind: 'download', via: 'dragout', name: nm }, extra || {}));
   try {
     const st = fs.statSync(dst);
-    if (st.isFile() && (want ? st.size === want : st.size > 0)) {   // v5.8（D9）：want=0 且缓存为 0 字节也允许命中
+    const near = want ? Math.abs(st.size - want) <= Math.max(65536, want * 0.02) : st.size > 0;
+    if (st.isFile() && near) {   // v5.8（D9）：want=0 且缓存为 0 字节也允许命中；v5.12.9：按近似大小命中
       emit({ pct: 100, phase: 'done', finished: true, done: st.size, total: st.size, path: dst, cached: true });
       return { ok: true, path: dst, bytes: st.size, cached: true };
     }
   } catch (_) {}
   emit({ pct: 0, phase: 'download', done: 0, total: want });
-  const url = `${br.base}/api/msgfile?name=${encodeURIComponent(nm)}`;
-  const r = await downloadTo(url, dst, {
-    timeout: 600000,
-    onProgress: (done, total) => {
-      const tot = total || want;
-      emit({ phase: 'download', done, total: tot, pct: tot ? Math.min(100, Math.round((done * 100) / tot)) : 0 });
-    },
-  });
-  if (!r || !r.ok || r.bytes == null) {
-    try { if (fs.existsSync(dst)) fs.unlinkSync(dst); } catch (_) {}
-    const c = classifyFailure('dragout', { status: r && r.status, err: r && r.err, code: r && r.code });
-    emit({ phase: 'failed', pct: 0, err: c.err, hint: c.hint, level: c.level, raw: c.raw });
-    return Object.assign({}, r || {}, { ok: false, reason: c.err, hint: c.hint, level: c.level, code: c.code });
-  }
-  emit({ phase: 'done', pct: 100, done: r.bytes, total: r.total || r.bytes, finished: true, path: dst });
-  return { ok: true, path: dst, bytes: r.bytes, total: r.total };
+  const run = (async () => {
+    const url = `${br.base}/api/msgfile?name=${encodeURIComponent(nm)}`;
+    const r = await downloadTo(url, dst, {
+      timeout: 600000,
+      onProgress: (done, total) => {
+        const tot = total || want;
+        emit({ phase: 'download', done, total: tot, pct: tot ? Math.min(100, Math.round((done * 100) / tot)) : 0 });
+      },
+    });
+    if (!r || !r.ok || r.bytes == null) {
+      try { if (fs.existsSync(dst)) fs.unlinkSync(dst); } catch (_) {}
+      const c = classifyFailure('dragout', { status: r && r.status, err: r && r.err, code: r && r.code });
+      emit({ phase: 'failed', pct: 0, err: c.err, hint: c.hint, level: c.level, raw: c.raw });
+      return Object.assign({}, r || {}, { ok: false, reason: c.err, hint: c.hint, level: c.level, code: c.code });
+    }
+    emit({ phase: 'done', pct: 100, done: r.bytes, total: r.total || r.bytes, finished: true, path: dst });
+    return { ok: true, path: dst, bytes: r.bytes, total: r.total };
+  })();
+  __msgFileInflight.set(ikey, run);
+  try { return await run; } finally { try { if (__msgFileInflight.get(ikey) === run) __msgFileInflight.delete(ikey); } catch (_) {} }
 }
 
 module.exports = {

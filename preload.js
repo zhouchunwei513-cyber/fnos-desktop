@@ -2596,6 +2596,8 @@ try {
         // v5.4.9：从远端「文件」气泡直接拖到本机（主进程代做拖拽源）
         warmBubbles: () => { try { ipcRenderer.send('wechat:drag-warm'); } catch (_) {} },
         dragOut: (o) => { try { ipcRenderer.send('wechat:drag-out', { rx: Number(o && o.rx) || 0, ry: Number(o && o.ry) || 0, cx: Number(o && o.cx) || 0, cy: Number(o && o.cy) || 0 }); } catch (_) {} },
+        // v5.11：导出运行日志（显示/DPI/指针映射记录 + 客户端日志 + 侧车日志 → 一个 txt）
+        exportRunLog: () => ipcRenderer.invoke('wechat:runlog-export').catch(() => null),
       };
       try { contextBridge.exposeInMainWorld('fnosWechat', __wxApi); }
       catch (_) { try { window.fnosWechat = __wxApi; } catch (_) {} }

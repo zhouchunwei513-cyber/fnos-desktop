@@ -1729,7 +1729,9 @@ class WeChatBridge {
     }
     let last = null;
     for (const nm of names) {
-      last = await req(`${this.base}/api/send?name=${encodeURIComponent(nm)}`, { method: 'POST', timeout: 60000 });
+      // v5.4.64：侧车 /api/send 现在排队串行（v5.11.1）—— 前一个文件没送完，后一个要等；
+      // 60s 会被误判成超时（还可能被 classifyFailure 报成「连不上微信容器」）→ 放宽到 180s
+      last = await req(`${this.base}/api/send?name=${encodeURIComponent(nm)}`, { method: 'POST', timeout: 180000 });
       if (last && last.ok) {
         log('info', 'send.trigger', { name: nm, status: last.status });
         sendXfers(win, { kind: 'send', name: nm, pct: 100, phase: 'sent' });

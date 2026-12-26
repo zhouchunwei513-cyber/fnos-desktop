@@ -18,6 +18,44 @@ const {
 } = require('electron');
 const path = require('path');
 const url = require('url');
+
+// v5.12.5（2026-12-25 用户「运行日志要记录所有的操作」）：所有 wechat:* IPC 调用落一条时间线（成功/失败/耗时/参数摘要）
+//   环形保留 400 条，导出运行日志 [8] 段输出；ipcMain.handle 包一层（记返回），ipcMain.on 包一层（只记调用）
+const __wxIpcLog = [];
+try {
+  const __wxIpcPush = function (ch, ok, ms, args, err) {
+    try {
+      __wxIpcLog.push({ t: new Date().toISOString(), ch: ch, ok: !!ok, ms: ms, a: JSON.stringify(args === undefined ? [] : args).slice(0, 160), err: (err || '').slice(0, 160) });
+      if (__wxIpcLog.length > 400) __wxIpcLog.shift();
+    } catch (_) {}
+  };
+  const __wxOrigHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = function (ch, fn) {
+    if (typeof ch !== 'string' || ch.indexOf('wechat:') !== 0 || typeof fn !== 'function') return __wxOrigHandle(ch, fn);
+    return __wxOrigHandle(ch, async function (evt) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      const t0 = Date.now();
+      try {
+        const r = await fn.apply(this, [evt].concat(args));
+        __wxIpcPush(ch, true, Date.now() - t0, args, '');
+        return r;
+      } catch (e) {
+        __wxIpcPush(ch, false, Date.now() - t0, args, String((e && e.message) || e));
+        throw e;
+      }
+    });
+  };
+  const __wxOrigOn = ipcMain.on.bind(ipcMain);
+  ipcMain.on = function (ch, fn) {
+    if (typeof ch !== 'string' || ch.indexOf('wechat:') !== 0 || typeof fn !== 'function') return __wxOrigOn(ch, fn);
+    return __wxOrigOn(ch, function (evt) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      __wxIpcPush(ch, true, 0, args, '');
+      try { return fn.apply(this, [evt].concat(args)); }
+      catch (e) { __wxIpcPush(ch, false, 0, args, String((e && e.message) || e)); throw e; }
+    });
+  };
+} catch (_) {}
 let titlebarFrost = {
   setLogger: function () {}, setEnabled: function () {}, refresh: function () {},
   kick: function () {}, dispose: function () {}, isEnabled: function () { return false; }
@@ -15304,6 +15342,124 @@ try {
   ipcMain.handle('wechat:bridge-status', async () => {
     try { return require('./wechat-bridge.js').bridgeStatus(); }
     catch (e) { return { ok: false, reason: String((e && e.message) || e), clipboardMode: 'unknown', recent: [] }; }
+  });
+  // v5.11（2026-12-25）：导出运行日志（助手面板「⬇ 导出运行日志」）
+  //   内容：主进程显示环境 + 页面运行日志（显示/DPI/指针映射/分辨率/操作）+ 桥状态 +
+  //   侧车操作日志（/api/oplog）+ 侧车服务日志（/api/sidecar/log）+ 客户端日志文件尾部
+  ipcMain.handle('wechat:runlog-export', async (evt) => {
+    const fs = require('fs');
+    const path = require('path');
+    let win = null;
+    try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
+    try {
+      const now = new Date();
+      const p2 = (n) => String(n).padStart(2, '0');
+      const stamp = '' + now.getFullYear() + p2(now.getMonth() + 1) + p2(now.getDate()) + '-' + p2(now.getHours()) + p2(now.getMinutes()) + p2(now.getSeconds());
+      const L = [];
+      L.push('================ FN-WECHAT 运行日志 ================');
+      L.push('导出时间: ' + now.toISOString() + ' （本地 ' + now.toString() + '）');
+      try { L.push('客户端版本: ' + app.getVersion() + '  平台: ' + process.platform + ' ' + process.arch); } catch (_) {}
+      L.push('Electron: ' + process.versions.electron + ' / Chrome: ' + process.versions.chrome + ' / Node: ' + process.versions.node);
+      L.push('');
+      L.push('---- [1] 显示环境（主进程） ----');
+      try {
+        const { screen } = require('electron');
+        const ds = screen.getAllDisplays();
+        const pid = screen.getPrimaryDisplay().id;
+        L.push('显示器 (' + ds.length + '): ' + JSON.stringify(ds.map((d, i) => ({ i, id: d.id, primary: d.id === pid, bounds: d.bounds, workArea: d.workArea, scaleFactor: d.scaleFactor, rotation: d.rotation }))));
+        L.push('鼠标屏幕坐标: ' + JSON.stringify(screen.getCursorScreenPoint()));
+      } catch (e) { L.push('(读取显示器信息失败: ' + String((e && e.message) || e) + ')'); }
+      if (win && !win.isDestroyed()) {
+        try { L.push('微信窗口 bounds: ' + JSON.stringify(win.getBounds()) + '  内容: ' + JSON.stringify(win.getContentBounds()) + '  zoom: ' + win.webContents.getZoomFactor()); } catch (_) {}
+      }
+      L.push('');
+      L.push('---- [2] 页面运行日志：显示 / DPI / 指针 / 分辨率 / 操作 ----');
+      try {
+        if (win && !win.isDestroyed()) {
+          const t = await win.webContents.executeJavaScript("(function(){try{return (window.__wxRunLogDump?window.__wxRunLogDump():'[页面为旧版本：无 __wxRunLogDump]');}catch(e){return '[dump 出错] '+e;}})()", true);
+          L.push(String(t || '(空)'));
+        } else L.push('(没有微信窗口)');
+      } catch (e) { L.push('(读取页面运行日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [3] 桥 / 侧车状态 ----');
+      let base = '';
+      try {
+        const st = require('./wechat-bridge.js').bridgeStatus();
+        base = (st && st.bridge && st.bridge.base) || '';
+        try { L.push(JSON.stringify(st).slice(0, 4000)); } catch (_) { L.push('(bridgeStatus 序列化失败)'); }
+      } catch (e) { L.push('(bridgeStatus 失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [4] 侧车操作日志（最近 500 条，新的在前） ----');
+      try {
+        if (base) {
+          const r = await fetch(base + '/api/oplog?limit=500');
+          const j = await r.json();
+          const items = (j && j.items) || [];
+          L.push('共 ' + items.length + ' 条：');
+          for (const it of items) L.push(JSON.stringify(it));
+        } else L.push('(无桥接：拿不到侧车地址)');
+      } catch (e) { L.push('(读取侧车操作日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [5] 侧车服务日志（NAS 端，最近 400 行） ----');
+      try {
+        if (base) {
+          const r = await fetch(base + '/api/sidecar/log?lines=400');
+          const j = await r.json();
+          L.push(String((j && j.lines) || '(空)'));
+        } else L.push('(无桥接：拿不到侧车地址)');
+      } catch (e) { L.push('(读取侧车日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [6] 客户端日志文件（本机，最近 400 行） ----');
+      try {
+        const logPath = path.join(app.getPath('userData'), 'logs');
+        let names = [];
+        try { names = fs.readdirSync(logPath).filter((n) => /^fnos-\d{4}-\d{2}-\d{2}\.log$/.test(n)).sort(); } catch (_) {}
+        if (names.length) {
+          const cur = names[names.length - 1];
+          const txt = fs.readFileSync(path.join(logPath, cur), 'utf8');
+          const lines = txt.split(/\r?\n/);
+          L.push('日志目录: ' + logPath + '  文件: ' + cur + '（共 ' + lines.length + ' 行）');
+          L.push(lines.slice(-400).join('\n'));
+        } else L.push('(没有找到客户端日志文件: ' + logPath + ')');
+      } catch (e) { L.push('(读取客户端日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('');
+      L.push('---- [7] 微信窗口盾（winlock）日志（NAS 端 /config/winlock.log，最近 300 行） ----');
+      try {
+        if (base) {
+          const r = await fetch(base + '/api/winlock/log?lines=300');
+          const j = await r.json();
+          L.push(String((j && j.lines) || '(空)'));
+        } else L.push('(无桥接：拿不到侧车地址)');
+      } catch (e) { L.push('(读取 winlock 日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('---- [8] 客户端主进程 IPC 调用（wechat:*，最近 300 条，新的在后） ----');
+      try {
+        const ipcArr = __wxIpcLog.slice(-300);
+        L.push('累计 ' + __wxIpcLog.length + ' 条（环形保留 400）：');
+        for (const it of ipcArr) L.push(JSON.stringify(it));
+      } catch (e) { L.push('(读取 IPC 日志失败: ' + String((e && e.message) || e) + ')'); }
+      L.push('');
+      L.push('================ 结束 ================');
+      const content = L.join('\n');
+      const { dialog } = require('electron');
+      let dl = '';
+      try { dl = app.getPath('downloads'); } catch (_) {}
+      const opts = {
+        title: '导出微信运行日志',
+        defaultPath: path.join(dl || '', 'FN-WECHAT-运行日志-' + stamp + '.txt'),
+        filters: [{ name: '文本文件', extensions: ['txt'] }],
+      };
+      let res = null;
+      try { res = (win && !win.isDestroyed()) ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts); }
+      catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+      if (!res || res.canceled || !res.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(res.filePath, content, 'utf8');
+      try { __wxLog('info', 'runlog.export', { path: res.filePath, bytes: content.length }); } catch (_) {}
+      return { ok: true, path: res.filePath, bytes: Buffer.byteLength(content, 'utf8') };
+    } catch (e) {
+      return { ok: false, err: String((e && e.message) || e) };
+    }
   });
 } catch (_) {}
 

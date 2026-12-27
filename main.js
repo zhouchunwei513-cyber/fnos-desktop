@@ -9069,7 +9069,7 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
           setTimeout(() => {
             try {
               if (win.isDestroyed() || win.webContents.isDestroyed()) return;
-              win.webContents.executeJavaScript('(function(){try{var s=document.querySelectorAll(".semi-spin,.ant-spin,[class*=\"loading\" i],[class*=\"spinner\" i],[class*=\"skeleton\" i]");for(var i=0;i<s.length;i++){var r=s[i].getBoundingClientRect();if(r.width>24&&r.height>24&&r.top<window.innerHeight){return 1}}return 0}catch(_){return 0}})()').then((st) => {
+              win.webContents.executeJavaScript('(function(){try{var s=document.querySelectorAll(".semi-spin,.ant-spin,[class*=\'loading\' i],[class*=\'spinner\' i],[class*=\'skeleton\' i]");for(var i=0;i<s.length;i++){var r=s[i].getBoundingClientRect();if(r.width>24&&r.height>24&&r.top<window.innerHeight){return 1}}return 0}catch(_){return 0}})()').then((st) => {
                 try {
                   if (!st) return;
                   if (!win.__fnInnerStall26) {
@@ -10034,6 +10034,24 @@ function createAppWindow(url, opts = {}) {
   } catch (e) {
     try { fnosLog('warn', 'crd', 'crd.dispatch.error', { err: String((e && e.message) || e).slice(0, 160) }); } catch (_) {}
   }
+  // v5.4.69（2026-12-26 徐涛机日志实锤）：同 appId 去重放到唯一建窗入口。
+  // 以前只有 wintype 路径（__openAppByWindowType）有「同应用窗复用」，external.window /
+  // window.open / appview 跳转这些入口没有，于是同一次双击（或网络抖动后重试）在 0.4s 内
+  // 连开 2~4 个同应用窗（13:58:49 双窗、14:03:04 三窗、14:04:25 四窗，winId 3~15）。
+  // 这里按 appId 找已开的非主窗：有则恢复/聚焦/前置 + 黑屏自愈，直接返回旧窗不再新建。
+  try {
+    const __dd69 = String((opts && opts.appId) || '').trim();
+    if (__dd69 && __dd69 !== 'main') {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w || w.isDestroyed() || w === mainWindow) continue;
+        if (String(w.__fnAppId || '') !== __dd69) continue;
+        try { if (w.isMinimized()) w.restore(); if (!w.isVisible()) w.show(); w.focus(); w.moveTop(); } catch (_) {}
+        try { fnosLog('info', 'appwin', 'appwin.dedupe-focus', { appId: __dd69.slice(0, 80), winId: w.id, url: String(url || '').slice(0, 140), source: String((opts && opts.source) || '') }); } catch (_) {}
+        try { __healReuseWin24(w, 'appwin.dedupe', url); } catch (_) {}
+        return w;
+      }
+    }
+  } catch (_) {}
   return __createAppWindowLegacy(url, opts);
 }
 
@@ -15427,10 +15445,10 @@ try {
         } else L.push('(无桥接：拿不到侧车地址)');
       } catch (e) { L.push('(读取侧车操作日志失败: ' + String((e && e.message) || e) + ')'); }
       L.push('');
-      L.push('---- [5] 侧车服务日志（NAS 端，最近 400 行） ----');
+      L.push('---- [5] 侧车服务日志（NAS 端，最近 800 行） ----');
       try {
         if (base) {
-          const r = await fetch(base + '/api/sidecar/log?lines=400');
+          const r = await fetch(base + '/api/sidecar/log?lines=800');
           const j = await r.json();
           L.push(String((j && j.lines) || '(空)'));
         } else L.push('(无桥接：拿不到侧车地址)');

@@ -1,3 +1,22 @@
+## 5.4.71（2026-12-26）
+
+- 修（「全修」③ 页面每次加载必报 `Uncaught SyntaxError: missing ) after argument list` 根因，用户 23:04 要求日志定位）：`main.js` 的「页面加载后 12s 仍有骨架屏 spinner」探测（v2.6.0 r26，`appwin.inner-stall`）用 `executeJavaScript('...document.querySelectorAll(".semi-spin,.ant-spin,[class*=\"loading\" i],...")...')`——外层是单引号字符串，内层 `\"` 被 JS 解释成普通 `"`，交给页面执行时 double quote 嵌套 → 语法错误，每次页面加载都抛一次（`@https://<host>:6081/:1:49`），并把 `window error` 监听器的 err 列表污染。改为 `[class*=\'loading\' i]` 单引号（属性值里用单引号，外层字符串内转义）。
+  定位方式：CDP `Debugger.scriptFailedToParse` 抓到长度 294 的脚本源码，与 main.js:9072 字面量一致；修后用 CDP 在真机微信页 evaluate 通过（返回 0）。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
+## 5.4.70（2026-12-26）
+
+- 增强（用户 23:04「没修的问题你通过增强日志来实现，便于我在微信助手里导出日志让你分析后找出问题源头」）：「导出运行日志」`[5] 侧车服务日志` 400 → 800 行（配合 wechat-lx 5.12.12 的 js-err 详细采证行 `js-err {...}` 写进 sidecar.log）。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
+## 5.4.69（2026-12-26）
+
+- 修（用户 22:33「全修」②）：**同 appId 应用窗去重放到唯一建窗入口 `createAppWindow()`**。
+  - 根因：只有 wintype 路径（`__openAppByWindowType`）有「同应用窗复用」，`external.window` / `window.open` / appview 跳转这些入口没有 → 网络抖动后同一应用在 0.4s 内连开 2~4 个窗（徐涛机 13:58:49 双窗、14:03:04 三窗、14:04:25 四窗，winId 3~15）。
+  - 修：`opts.appId` 已有非主窗（`w.__fnAppId === appId`）→ restore/show/focus/moveTop + `__healReuseWin24(w,'appwin.dedupe',url)` + 日志 `appwin.dedupe-focus`，不再新建。
+- 增强（「全修」③ 采证）：wechat-lx webroot 5.12.11 的 fnos-drop.js 里 js-err 记录补 `colno` + `error.stack`（配合排查页面偶发 `Uncaught SyntaxError: missing ) after argument list @https://<nas>:6081/ ln 1`）。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.68（2026-12-26）
 
 - 修（用户 16:30 转来徐涛机 fnos 日志：打开微信出现「未指定应用，请传入 ?anchor=encodedAnchor 或 ?url=encodedUrl 参数」）：

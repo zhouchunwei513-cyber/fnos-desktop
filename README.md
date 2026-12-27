@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.68-blue)
+![version](https://img.shields.io/badge/version-5.4.71-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.68**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.71**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.68-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.71-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,20 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.68（当前）
+### v5.4.71（当前）
+
+- **修页面每次加载必报 `Uncaught SyntaxError: missing ) after argument list`**（`@https://<nas>:6081/:1:49`）：`main.js`「页面加载 12s 后仍有骨架屏 spinner」探测脚本的 selector 写成 `[class*="loading" i]`（外层单引号字符串），到页面执行时变成嵌套双引号 → 语法错误。改 `[class*='loading' i]` 等单引号写法。CDP `Debugger.scriptFailedToParse` 抓到 294 字失败脚本原文 = 该行。
+
+### v5.4.70
+
+- **运行日志采证加强**：导出运行日志 `[5] 侧车服务日志` 400 → 800 行；配合 wechat-lx v5.12.12 的 js-err 采证（`jd` 附列号/堆栈/脚本清单）与 sidecar.log `js-err` 全量行
+
+### v5.4.69
+
+- **同 appId 应用窗去重**：`createAppWindow()` 已有同应用非主窗 → 复用聚焦（`appwin.dedupe-focus`）不再新建——修网络抖动后同应用双窗
+- 采证：配合 wechat-lx v5.12.11 的 winlock 重试（Xvfb 未就绪时不再退出）
+
+### v5.4.68
 
 - **「未指定应用」修复**（徐涛机应用短暂离线 ~15s 后一直停在未指定应用）：`appview?anchor=ext:` 回退页不再写入成功地址 memo、候选直接丢弃（老机器污染 memo 自愈）、坏页判定加「未指定应用」、`ext:` 应用不再回退 appview 改为带「重新加载」的错误页
 - **运行日志新增 `[9]` NAS 端微信应用日志**：`watch.log` / `info.log` / `sidecar.out`（侧车 v5.12.10 `/api/nas/log`，只读白名单）

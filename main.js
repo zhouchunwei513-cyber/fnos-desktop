@@ -13898,11 +13898,7 @@ function ensureTray() {
   // v2.4.0（需求第一部分-3）：托盘创建日志（关键节点，含图标状态参数）
   try { require('./logger.js').log('info', 'tray', 'tray created', { params: { iconEmpty: iconImage.isEmpty() } }, __RUN_MODE); } catch (_) {}
   tray.on('click', () => {
-    // v5.3.45：有被隐藏的应用窗口时，单击托盘先把最近隐藏的那个调出来
-    try {
-      const __hid = __hiddenAppEntries();
-      if (__hid.length) { __showAppEntry(__hid[__hid.length - 1], 'tray-click'); return; }
-    } catch (_) {}
+    // v5.4.82：不再处理「隐藏的应用」（各应用用自己的托盘图标呼出），单击主托盘直接显示主界面
     if (isCompletelyHidden) {
       restoreFromCompletelyHidden();
       return;
@@ -14234,35 +14230,8 @@ function rebuildTrayMenu() {
   // 功能入口统一收进主界面；锁定/完全隐藏状态的恢复逻辑合并进【显示主界面】（行为不变）。
   if (!tray) return;
   const items = [];
-  // v5.3.45：被隐藏的应用排在菜单最前，方便直接点回来
-  try {
-    const __hid = __hiddenAppEntries();
-    if (__hid.length) {
-      items.push({
-        label: '已隐藏的应用（' + __hid.length + '）',
-        submenu: __hid.map((e) => ({
-          label: String(e.title || '应用').slice(0, 40),
-          submenu: [
-            { label: '显示窗口', click: () => __showAppEntry(e, 'menu') },
-            {
-              label: '关闭应用（真正退出）',
-              click: () => {
-                try { e.win.__fnAllowClose = true; e.win.close(); } catch (_) {}
-                try { setTimeout(() => { try { rebuildTrayMenu(); } catch (_) {} }, 300); } catch (_) {}
-              },
-            },
-          ],
-        })),
-      });
-      items.push({
-        label: '关闭全部隐藏的应用（' + __hid.length + '）',
-        click: () => {
-          __hid.forEach((e) => { try { e.win.__fnAllowClose = true; e.win.close(); } catch (_) {} });
-          try { setTimeout(() => { try { rebuildTrayMenu(); } catch (_) {} }, 400); } catch (_) {}
-        },
-      });
-    }
-  } catch (_) {}
+  // v5.4.82（用户 13:30）：应用窗已有自己的托盘图标（关闭即隐藏到自己的托盘），
+  // 主托盘不再列「已隐藏的应用 / 关闭全部隐藏的应用」，固定只留【显示主界面】【退出程序】。
   items.push({
     label: '显示主界面',
     click: () => {

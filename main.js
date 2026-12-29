@@ -10142,6 +10142,24 @@ function __crdDispatchContext(url, opts) {
         if (!win || win.isDestroyed()) return;
         const src = String((opts && opts.source) || '');
         try { if (!win.__fnSource) win.__fnSource = src || 'shortcut'; } catch (_) {}
+        // v5.4.80：CRD 窗也遵守「关闭应用后隐藏到托盘（hideAppOnClose）」——点 X 只隐藏，真正退出走托盘右键「关闭应用（真正退出）」
+        try {
+          if (!win.__fnCrdCloseTrayHooked80) {
+            win.__fnCrdCloseTrayHooked80 = true;
+            win.on('close', (e) => {
+              try {
+                if (app.isQuitting) return;
+                if (win.__fnAllowClose) return;
+                const __on80 = (cachedSettings.hideAppOnClose === undefined) ? true : !!cachedSettings.hideAppOnClose;
+                if (!__on80) return;
+                e.preventDefault();
+                win.__fnHiddenByClose = true;
+                win.hide();
+                try { fnosLog('info', 'appwin', 'appwin.crd.close-hide-tray', { params: { winId: win.id } }); } catch (_) {}
+              } catch (_) {}
+            });
+          }
+        } catch (_) {}
         if (src && src !== 'shortcut') return;
         if (appTrayMap77.has(win.id)) return;
         let iconPath = ICON_PATH;

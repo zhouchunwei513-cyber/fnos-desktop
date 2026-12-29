@@ -1,3 +1,12 @@
+## 5.4.80（2026-12-29）
+
+用户 11:44「应用谷歌 Mac 远程现在有托盘图标了，但是在偏好设置里设置的关闭应用后隐藏到托盘，但是此应用关闭后会彻底关闭，托盘图标消失，能不能像别的应用一样，托盘图标点右键有真正关闭的选项」
+
+- **原因**：CRD 专用窗是自己 `new BrowserWindow` 的，没有走 `createAppWindow` 里 v5.3.45 的「点 X → `e.preventDefault()` + `hide()`（遵守 `hideAppOnClose`）」关闭拦截；`close` 直接走 `crd-window.js` 的 saveGeo → window destroyed → `closed` → 独立托盘 destroyed。
+- **修**：`main.js` 的 `onCrdWindow(win)` 里给 CRD 窗挂同款 `win.on('close')` 拦截：`app.isQuitting` / `win.__fnAllowClose` 放行；`hideAppOnClose`（默认开）为真时 `e.preventDefault(); win.hide()`（`win.__fnHiddenByClose = true`，日志 `appwin.crd.close-hide-tray`）。
+- 托盘右键菜单本来就复用 `__appTrayCreate77`，已有「显示窗口 / 隐藏到托盘 / **关闭应用（真正退出）**」（置 `__fnAllowClose = true` 后 `win.close()`，随后 `apptray.destroy`）；隐藏后左键托盘图标（或右键 显示窗口）`__appTrayShow77` → `win.show()/focus()`。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.79（2026-12-29）
 
 用户 11:39「应用谷歌 Mac 远程为什么没有托盘图标」

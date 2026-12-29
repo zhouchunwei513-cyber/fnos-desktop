@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.82-blue)
+![version](https://img.shields.io/badge/version-5.4.84-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.82**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.84**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.82-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.84-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,16 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.82（当前）
+### v5.4.84（当前）
+
+- 微信应用托盘图标在新消息时闪烁并显示红色角标（与电脑版微信类似）；微信任务栏图标同时闪烁（红点角标沿用）。切到微信窗口未读清零即停。
+- 主托盘右键移除「打开微信助手面板」（5.4.83）；移除「已隐藏的应用 / 关闭全部隐藏的应用」（5.4.82）。
+
+### v5.4.83
+
+- 主程序托盘右键菜单删除「打开微信助手面板」条目（微信助手悬浮球改为常驻）。
+
+### v5.4.82
 
 - 主程序托盘右键菜单移除「已隐藏的应用 / 关闭全部隐藏的应用」（应用隐藏后由各自托盘图标呼出），固定 显示主界面 / 退出程序。
 

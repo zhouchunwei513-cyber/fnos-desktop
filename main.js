@@ -4316,6 +4316,19 @@ async function __diagHandle(action, params) {
         } catch (e) { outs.push({ id: (() => { try { return w.id; } catch (_) { return 0; } })(), err: String((e && e.message) || e) }); }
       }
       ret = { windows: outs };
+    } else if (act === 'wxunread') {   // v5.4.84：诊断用——模拟微信新消息未读 +1 / 清零（验托闪烁与任务栏闪烁）
+      try {
+        if (p.clear) { try { global.__wxUnreadClear && global.__wxUnreadClear(); } catch (_) {} }
+        else {
+          const n = Math.max(1, Math.min(20, Number(p.n) || 1));
+          for (let i = 0; i < n; i++) { try { global.__wxUnreadBump && global.__wxUnreadBump(String(p.name || 'diag')); } catch (_) {} }
+        }
+        let recs = [];
+        try { recs = __wxWechatTrayRecs84(); } catch (_) {}
+        ret = { unread: __wxUnread, blink: !!__wxTrayBlinkTimer84, trays: recs.length,
+                trayWithBadge: recs.filter((r) => !!r.badgeImg).length,
+                baseSizes: recs.map((r) => { try { const q = r.baseImg && r.baseImg.getSize(); return q ? (q.width + 'x' + q.height) : ''; } catch (_) { return ''; } }) };
+      } catch (e) { ret = { error: String((e && e.message) || e) }; }
     } else {
       throw new Error('unknown action: ' + act);
     }
@@ -5726,6 +5739,105 @@ function __wxTrayRefresh() {
     for (const e of (appWindows || [])) {
       try { if (e && e.win && !e.win.isDestroyed() && typeof e.win.setOverlayIcon === 'function') e.win.setOverlayIcon(dot, __wxUnread ? `${__wxUnread} 条新消息` : ''); } catch (_) {}
     }
+  } catch (_) {}
+  // v5.4.84（用户需求）：微信新消息 → 微信应用托盘图标闪烁（带红色角标）+ 任务栏图标闪烁
+  try { __wxWechatTrayRefresh84(); } catch (_) {}
+}
+// ===== v5.4.84：微信应用托盘图标新消息闪烁 + 红色角标 / 任务栏图标闪烁 =====
+let __wxTrayBlinkTimer84 = null;
+let __wxTrayBlinkOn84 = false;
+function __wxTrayBadgeImg84(base) {
+  // 在图标右上角画一个红色圆点（像电脑版微信的未读角标）
+  try {
+    if (!base || (typeof base.isEmpty === 'function' && base.isEmpty())) return null;
+    const sz = base.getSize();
+    const w = sz.width | 0, h = sz.height | 0;
+    if (!w || !h) return null;
+    const buf = Buffer.from(base.toBitmap());   // BGRA
+    if (buf.length < w * h * 4) return null;
+    const r = Math.max(2, Math.round(Math.min(w, h) * 0.30));
+    const cx = w - r - Math.max(0, Math.round(w * 0.03));
+    const cy = r + Math.max(0, Math.round(h * 0.03));
+    const r2 = r * r;
+    for (let y = Math.max(0, cy - r); y <= Math.min(h - 1, cy + r); y++) {
+      for (let x = Math.max(0, cx - r); x <= Math.min(w - 1, cx + r); x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const i = (y * w + x) * 4;
+        buf[i] = 0x2B; buf[i + 1] = 0x2B; buf[i + 2] = 0xE8; buf[i + 3] = 0xFF;   // B G R A → 红 #E82B2B
+      }
+    }
+    const im = nativeImage.createFromBitmap(buf, { width: w, height: h, scaleFactor: 1 });
+    return (im && !im.isEmpty()) ? im : null;
+  } catch (_) { return null; }
+}
+function __wxWechatTrayRecs84() {
+  const out = [];
+  try {
+    if (!appTrayMap77 || typeof appTrayMap77.values !== 'function') return out;
+    for (const rec of appTrayMap77.values()) {
+      try {
+        if (!rec || !rec.win || rec.win.isDestroyed()) continue;
+        if (!rec.tray || rec.tray.isDestroyed()) continue;
+        if (!__appTrayIsWeChat77(rec.win)) continue;
+        out.push(rec);
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return out;
+}
+function __wxWechatTrayFlash84(on) {
+  try {
+    for (const e of (appWindows || [])) {
+      try {
+        const w = e && e.win;
+        if (w && !w.isDestroyed() && __appTrayIsWeChat77(w) && typeof w.flashFrame === 'function') w.flashFrame(!!on);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+function __wxWechatTrayBlinkStop84() {
+  if (__wxTrayBlinkTimer84) { try { clearInterval(__wxTrayBlinkTimer84); } catch (_) {} __wxTrayBlinkTimer84 = null; }
+  __wxTrayBlinkOn84 = false;
+  for (const rec of __wxWechatTrayRecs84()) {
+    try { if (rec.baseImg && rec.tray && !rec.tray.isDestroyed()) rec.tray.setImage(rec.baseImg); } catch (_) {}
+  }
+  __wxWechatTrayFlash84(false);
+}
+function __wxWechatTrayRefresh84() {
+  try {
+    if (!__wxUnread) { __wxWechatTrayBlinkStop84(); return; }
+    const recs = __wxWechatTrayRecs84();
+    for (const rec of recs) {
+      try {
+        if (!rec.baseImg) rec.baseImg = rec.win.__fnTrayIconImg77 || null;
+        if (rec.baseImg && rec.baseImg !== rec.badgeSrc) {
+          rec.badgeSrc = rec.baseImg;
+          rec.badgeImg = __wxTrayBadgeImg84(rec.baseImg);
+        }
+      } catch (_) {}
+    }
+    const started = !__wxTrayBlinkTimer84;
+    if (recs.length && !__wxTrayBlinkTimer84) {
+      __wxTrayBlinkTimer84 = setInterval(() => {
+        let alive = 0;
+        for (const rec of __wxWechatTrayRecs84()) {
+          try {
+            alive++;
+            const im = (__wxTrayBlinkOn84 && rec.badgeImg) ? rec.badgeImg : rec.baseImg;
+            if (im) rec.tray.setImage(im);
+          } catch (_) {}
+        }
+        __wxTrayBlinkOn84 = !__wxTrayBlinkOn84;
+        if (!alive) {   // 微信窗/托盘没了 → 停掉闪烁
+          try { clearInterval(__wxTrayBlinkTimer84); } catch (_) {}
+          __wxTrayBlinkTimer84 = null;
+          __wxTrayBlinkOn84 = false;
+        }
+      }, 600);
+    }
+    __wxWechatTrayFlash84(true);
+    if (started && recs.length) { try { fnosLog('info', 'tray', 'wx.blink.start', { unread: __wxUnread, trays: recs.length }); } catch (_) {} }
   } catch (_) {}
 }
 try { global.__wxNotifyCfg = __wxNotifyCfg; } catch (_) {}
@@ -14025,7 +14137,11 @@ function __appTraySyncIcon77(win, img) {
     if (!im) return;
     win.__fnTrayIconImg77 = im;
     const rec = appTrayMap77.get(win.id);
-    if (rec && rec.tray) { try { rec.tray.setImage(im); } catch (_) {} }
+    if (rec) {
+      rec.baseImg = im; rec.badgeImg = null; rec.badgeSrc = null;   // v5.4.84：换图标后重建角标图
+      if (rec.tray) { try { rec.tray.setImage(im); } catch (_) {} }
+    }
+    try { if (__wxUnread && __appTrayIsWeChat77(win)) __wxWechatTrayRefresh84(); } catch (_) {}
   } catch (_) {}
 }
 
@@ -14050,7 +14166,7 @@ function __appTrayCreate77(win, info) {
     }
     if (!img) img = __appTrayImage77(win.__fnTrayIconImg77) || __appTrayMainIcon77();
     const t = new Tray(img);
-    const rec = { win, tray: t };
+    const rec = { win, tray: t, baseImg: img };   // v5.4.84：记下底图（未读闪烁/角标用）
     appTrayMap77.set(win.id, rec);
     const title = __appTrayTitle77(win);
     try { t.setToolTip(title); } catch (_) {}
@@ -14082,6 +14198,7 @@ function __appTrayCreate77(win, info) {
     } catch (_) {}
     try { win.on('closed', () => __appTrayDestroy77(win)); } catch (_) {}
     try { require('./logger.js').log('info', 'tray', 'apptray.create', { params: { winId: win.id, title, source: String((win && win.__fnSource) || ''), imageEmpty: !!(img && typeof img.isEmpty === 'function' && img.isEmpty()) } }, __RUN_MODE); } catch (_) {}
+    try { if (__wxUnread && __appTrayIsWeChat77(win)) __wxWechatTrayRefresh84(); } catch (_) {}
     return t;
   } catch (e) {
     try { require('./logger.js').log('warn', 'tray', 'apptray.create fail', { err: String((e && e.message) || e) }, __RUN_MODE); } catch (_) {}
@@ -14139,28 +14256,7 @@ function __wxTrayMenuItems77(onChanged) {
   const items = [];
   const __done = () => { try { onChanged && onChanged(); } catch (_) {} };
   // v5.13 FR-N08：托盘右键「新消息提示」开关（FR-N02 提示音开关、勿扰时段同菜单）
-  try {
-    items.push({
-      label: '打开微信助手面板',
-      click: () => {
-        let ok = false;
-        try {
-          for (const e of (appWindows || [])) {
-            try {
-              const w = e && e.win;
-              if (!w || w.isDestroyed()) continue;
-              const u = String(w.webContents.getURL() || '');
-              if (u.indexOf(':6081') < 0 && u.indexOf(':6080') < 0) continue;
-              w.webContents.executeJavaScript("(function(){var b=document.querySelector('.wxh-fab'); if(b) b.click(); return !!b;})()").catch(() => {});
-              try { if (w.isMinimized()) w.restore(); w.show(); w.focus(); } catch (_) {}
-              ok = true; break;
-            } catch (_) {}
-          }
-        } catch (_) {}
-        try { fnosLog('info', 'tray', 'menu.open-helper-panel', { ok: ok }); } catch (_) {}
-      },
-    });
-  } catch (_) {}
+  // v5.4.83：删掉「打开微信助手面板」托盘菜单项（点了不起作用；微信助手悬浮球改为常驻，见 wechat-lx 5.12.25）
   try {
     const __sTray = loadSettings();
     items.push({

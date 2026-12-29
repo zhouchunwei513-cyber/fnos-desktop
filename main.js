@@ -2158,6 +2158,13 @@ function __preAuthKeyOf(u) {
 function defaultSettings() {
   return {
     server: '',
+    // v5.13 FR-N02/N08：微信新消息提示（托盘开关 / 提示音 / 勿扰时段 HH:MM，留空=关闭）
+    wxNotifyOn: true,
+    wxNotifySound: true,
+    wxNotifyPreview: true,   // v5.13 FR-N01：false=气泡只显示「有新消息」（不显示内容）
+    wxNotifyVolume: 100,     // v5.13 FR-N02：提示音音量 0-100
+    wxDndStart: '',
+    wxDndEnd: '',
     origin: '',
     lastConnectHref: '',
     history: [],
@@ -5628,6 +5635,112 @@ function saveSettings(patch) {
     fs.renameSync(__tmp, SETTINGS_FILE);
   } catch (e) { console.warn('saveSettings error', e); }
 }
+
+
+// ===== v5.13 FR-N02/N04/N08/N09：微信新消息提示的客户端设置门控 / 未读角标 / 托盘开关 =====
+let __wxUnread = 0;          // 未读新消息计数（托盘 tooltip / 任务栏角标）
+let __wxMsgWatchOk = true;   // NAS 侧事件源（atspi 会话列表）是否可用
+let __wxContainerAudible = false;   // FR-N03：容器内微信自己在出声（6081 页面 isCurrentlyAudible）
+let __wxNativeWechatSeen = 0;       // FR-N06：上次探测本机原生微信的时间
+let __wxNativeWechat = false;       // FR-N06：本机原生微信在跑 → 本机提示音不响（只留气泡）
+let __wxUnreadDot = null;
+function __wxUnreadDotImg() {
+  try {
+    if (!__wxUnreadDot) __wxUnreadDot = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAANElEQVR4nGNgGLTgjpraf2RMtkaSDCKkmaAhFBlArGachgwDAwY+Fog1BK9mfAYRrZHuAACyP/ERwMCq/wAAAABJRU5ErkJggg==');
+    return __wxUnreadDot;
+  } catch (_) { return null; }
+}
+function __wxDndNow(s) {
+  const m1 = /^(\d{1,2}):(\d{2})$/.exec(String(s.wxDndStart || '').trim());
+  const m2 = /^(\d{1,2}):(\d{2})$/.exec(String(s.wxDndEnd || '').trim());
+  if (!m1 || !m2) return false;
+  const d = new Date();
+  const cur = d.getHours() * 60 + d.getMinutes();
+  const a = (+m1[1]) * 60 + (+m1[2]);
+  const b = (+m2[1]) * 60 + (+m2[2]);
+  if (a === b) return false;
+  return a < b ? (cur >= a && cur < b) : (cur >= a || cur < b);   // 支持跨午夜 22:00–08:00
+}
+function __wxNativeWechatCheck() {   // FR-N06：本机同时登录原生微信时 → 不双重响
+  try {
+    if (process.platform !== 'win32') return;
+    const now = Date.now();
+    if (now - __wxNativeWechatSeen < 60000) return;
+    __wxNativeWechatSeen = now;
+    require('child_process').exec('tasklist /NH /FO CSV', { windowsHide: true, timeout: 4000 }, (err, out) => {
+      try {
+        const hit = /^"(WeChat|Weixin|WeXin|WeChatAppEx|WeixinApp)\.exe"/im.test(String(out || ''));
+        if (hit !== __wxNativeWechat) { __wxNativeWechat = hit; fnosLog('info', 'notify', 'native-wechat', { running: hit }); }
+      } catch (_) {}
+    });
+  } catch (_) {}
+}
+function __wxBeepWav(vol) {   // 生成 880Hz 0.18s 16bit-单声道 wav，音量按 vol% 缩放
+  const sr = 22050, dur = 0.18, n = Math.floor(sr * dur);
+  const amp = Math.max(0, Math.min(100, Number(vol) || 0)) / 100 * 0.45 * 32767;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVE', 8);
+  buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22); buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 2, 28);
+  buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const env = Math.min(1, i / (sr * 0.008)) * Math.max(0, 1 - i / n);
+    buf.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 880 * i / sr) * amp * env), 44 + i * 2);
+  }
+  return buf;
+}
+let __wxBeepPath = null;
+function __wxPlayNotifySound(vol) {   // FR-N02：本机提示音（可调音量）
+  try {
+    if (process.platform !== 'win32') return;
+    const v = Math.max(0, Math.min(100, Number(vol) || 0));
+    if (v <= 0) return;
+    if (!__wxBeepPath) __wxBeepPath = path.join(app.getPath('temp'), 'fnos-wx-beep.wav');
+    fs.writeFileSync(__wxBeepPath, __wxBeepWav(v));
+    require('child_process').execFile('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+      "(New-Object Media.SoundPlayer '" + __wxBeepPath.replace(/'/g, "''") + "').Play()"], { windowsHide: true }, () => {});
+  } catch (_) {}
+}
+try { global.__wxPlayNotifySound = __wxPlayNotifySound; } catch (_) {}
+function __wxNotifyCfg() {
+  try {
+    const s = loadSettings();
+    let aud = false;
+    try { for (const e of (appWindows || [])) { const w = e && e.win; if (w && !w.isDestroyed()) { try { if (w.webContents.isCurrentlyAudible()) { aud = true; break; } } catch (_) {} } } } catch (_) {}
+    __wxContainerAudible = aud;
+    __wxNativeWechatCheck();
+    return { on: s.wxNotifyOn !== false, sound: (s.wxNotifySound !== false) && !aud && !__wxNativeWechat, dnd: __wxDndNow(s),
+             preview: s.wxNotifyPreview !== false, volume: Math.max(0, Math.min(100, Number(s.wxNotifyVolume) || 0)),
+             aud: aud, native: __wxNativeWechat };
+  } catch (_) { return { on: true, sound: true, dnd: false, preview: true, volume: 100 }; }
+}
+function __wxTrayRefresh() {
+  try {
+    if (tray && typeof tray.isDestroyed === 'function' && !tray.isDestroyed()) {
+      tray.setToolTip(`${APP_NAME} 桌面客户端` + (__wxUnread ? `（${__wxUnread} 条新消息）` : '') + (__wxMsgWatchOk ? '' : ' · 消息提示不可用'));
+    }
+  } catch (_) {}
+  try {   // FR-N04：任务栏角标（红点）
+    const dot = __wxUnread ? __wxUnreadDotImg() : null;
+    for (const e of (appWindows || [])) {
+      try { if (e && e.win && !e.win.isDestroyed() && typeof e.win.setOverlayIcon === 'function') e.win.setOverlayIcon(dot, __wxUnread ? `${__wxUnread} 条新消息` : ''); } catch (_) {}
+    }
+  } catch (_) {}
+}
+try { global.__wxNotifyCfg = __wxNotifyCfg; } catch (_) {}
+try {
+  global.__wxUnreadBump = function (name) {
+    __wxUnread++; __wxTrayRefresh();
+    try { fnosLog('info', 'tray', 'unread.bump', { n: __wxUnread, name: String(name || '').slice(0, 40) }); } catch (_) {}
+  };
+  global.__wxUnreadClear = function () { if (__wxUnread) { __wxUnread = 0; __wxTrayRefresh(); try { fnosLog('info', 'tray', 'unread.clear', {}); } catch (_) {} } };
+  global.__wxMsgWatchState = function (ok, err) {
+    if (__wxMsgWatchOk === !!ok) return;
+    __wxMsgWatchOk = !!ok; __wxTrayRefresh();
+    try { fnosLog('warn', 'msgwatch', 'watch.state', { ok: !!ok, err: String(err || '').slice(0, 120) }); } catch (_) {}
+  };
+} catch (_) {}
 
 // ---------------------- 服务器地址解析 ----------------------
 function normalizeServer(input) {
@@ -10826,6 +10939,26 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     const __a5 = String((opts && (opts.appId || opts.name || opts.title)) || '');
     __isYtWin5 = /(^https?:\/\/)?([^/]+\.)?youtube\.com(\/|$)/i.test(__u5) || /youtube/i.test(__a5);
   } catch (_) { __isYtWin5 = false; }
+  // v5.4.77：应用窗初始图标（manifest iconPath 优先）——同时供快捷方式启动窗的独立托盘图标使用
+  const __appWinIconPath = (() => {
+    try {
+      const manifest = readManifest();
+      if (manifest && Array.isArray(manifest.apps)) {
+        const urlObj = typeof url === 'string' ? new URL(url) : null;
+        const matched = manifest.apps.find(a => {
+          if (!a.nasAddress || !urlObj) return false;
+          try {
+            const aUrl = new URL(a.nasAddress);
+            return aUrl.origin === urlObj.origin;
+          } catch { return false; }
+        });
+        if (matched && matched.iconPath && fs.existsSync(matched.iconPath)) {
+          return matched.iconPath;
+        }
+      }
+    } catch (_) {}
+    return ICON_PATH;
+  })();
   const win = new BrowserWindow({
     x: __geo36 ? __geo36.x : undefined,
     y: __geo36 ? __geo36.y : undefined,
@@ -10866,25 +10999,8 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     //   自定义标题栏盖不住，表现为"标题栏不统一/仍是系统按钮"。
     frame: process.platform === 'darwin', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     // v2.0.6：优先使用 manifest 中存储的应用图标，避免初始显示主图标
-    icon: (() => {
-      try {
-        const manifest = readManifest();
-        if (manifest && Array.isArray(manifest.apps)) {
-          const urlObj = typeof url === 'string' ? new URL(url) : null;
-          const matched = manifest.apps.find(a => {
-            if (!a.nasAddress || !urlObj) return false;
-            try {
-              const aUrl = new URL(a.nasAddress);
-              return aUrl.origin === urlObj.origin;
-            } catch { return false; }
-          });
-          if (matched && matched.iconPath && fs.existsSync(matched.iconPath)) {
-            return matched.iconPath;
-          }
-        }
-      } catch (_) {}
-      return ICON_PATH;
-    })(),
+    // v5.4.77：改用上面的 __appWinIconPath（同一张图也用于快捷方式启动窗的独立托盘图标）
+    icon: __appWinIconPath,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, webviewTag: true,
@@ -10944,6 +11060,17 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
     }
     win.on('move', function () { __mvLog45('move-event'); });
     win.on('resize', function () { __mvLog45('resize-event'); });
+  } catch (_) {}
+
+  // v5.4.77：应用窗 setIcon（FPK 图标 / favicon）时同步到该窗的独立托盘图标（有 appTrayMap77 记录才生效）
+  try {
+    const __origSetIcon77 = typeof win.setIcon === 'function' ? win.setIcon.bind(win) : null;
+    if (__origSetIcon77) {
+      win.setIcon = function (img) {
+        try { __origSetIcon77(img); } catch (_) {}
+        try { __appTraySyncIcon77(win, img); } catch (_) {}
+      };
+    }
   } catch (_) {}
 
   // v5.4.28（用户工单：YouTube 窗左上/左下圆角外多出黑直角）——
@@ -11268,6 +11395,15 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
   registerWindow(win, {
     url, title: opts.title || APP_NAME, isMain: isHome, isHome, partition,
   });
+  // v5.4.77：快捷方式启动（source==='shortcut'）的应用窗 → 独立托盘图标
+  try {
+    if (!isHome && String(opts.source || '') === 'shortcut') {
+      try { win.__fnSource = String(opts.source || ''); } catch (_) {}
+      let __trayImg77 = null;
+      try { const __i77 = nativeImage.createFromPath(__appWinIconPath); if (__i77 && !__i77.isEmpty()) __trayImg77 = __i77; } catch (_) {}
+      __appTrayCreate77(win, { iconPath: __appWinIconPath, img: __trayImg77 });
+    }
+  } catch (_) {}
 
   // v1.48.0：应用窗口完整启动/加载/运行链路日志（便于分析 FNDESK 等大型应用卡顿）
   const __appLabel = (opts.title || APP_NAME);
@@ -13793,6 +13929,252 @@ function __showAppEntry(e, why) {
   } catch (_) { return false; }
 }
 
+
+// ---------------------- v5.4.77：快捷方式启动的应用窗 → 独立托盘图标 ----------------------
+// 用户需求（2026-12-29）：「主程序托盘有图标显示，主程序内的应用通过快捷方式启动后能不能在托盘显示图标」
+// 只有 source==='shortcut' 建窗的才建独立托盘（程序内点击打开的仍归主托盘管）。
+// 左键单击：显示/还原并聚焦该应用窗；右键菜单：显示窗口 / 隐藏到托盘 / 关闭应用（真正退出）。
+// 窗口真正关闭（closed）→ tray.destroy()；偏好设置「界面」的 appTrayIcon 开关可整体停用（默认开）。
+const appTrayMap77 = new Map(); // win.id -> { win, tray }
+
+function __appTrayEnabled77() {
+  try {
+    const s = (cachedSettings && typeof cachedSettings === 'object') ? cachedSettings : loadSettings();
+    if (!s || s.appTrayIcon === undefined) return true;
+    return s.appTrayIcon !== false;
+  } catch (_) { return true; }
+}
+
+function __appTrayImage77(img) {
+  try {
+    if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) return null;
+    if (IS_MAC) return img.resize({ width: 18, height: 18, quality: 'best' });
+    return img;
+  } catch (_) { return null; }
+}
+
+function __appTrayMainIcon77() {
+  try {
+    let img = nativeImage.createFromPath(ICON_PNG);
+    if (img.isEmpty()) img = nativeImage.createFromPath(ICON_PATH);
+    return __appTrayImage77(img) || nativeImage.createEmpty();
+  } catch (_) { return nativeImage.createEmpty(); }
+}
+
+function __appTrayTitle77(win) {
+  try {
+    const e = appWindows.find((x) => x && x.win === win);
+    const t = String((e && e.title) || (win && win.getTitle && win.getTitle()) || APP_NAME).trim();
+    return t.slice(0, 60) || APP_NAME;
+  } catch (_) { return APP_NAME; }
+}
+
+function __appTrayShow77(win, why) {
+  try {
+    if (!win || win.isDestroyed()) return;
+    const e = appWindows.find((x) => x && x.win === win);
+    if (e) { __showAppEntry(e, why || 'app-tray'); return; }
+    try { if (win.isMinimized()) win.restore(); } catch (_) {}
+    win.show();
+    try { win.focus(); win.moveTop(); } catch (_) {}
+  } catch (_) {}
+}
+
+function __appTraySyncIcon77(win, img) {
+  try {
+    if (!win || win.isDestroyed()) return;
+    const im = __appTrayImage77(img);
+    if (!im) return;
+    win.__fnTrayIconImg77 = im;
+    const rec = appTrayMap77.get(win.id);
+    if (rec && rec.tray) { try { rec.tray.setImage(im); } catch (_) {} }
+  } catch (_) {}
+}
+
+function __appTrayDestroy77(win) {
+  try {
+    const rec = appTrayMap77.get(win.id);
+    if (!rec) return;
+    appTrayMap77.delete(win.id);
+    try { if (rec.tray && !rec.tray.isDestroyed()) rec.tray.destroy(); } catch (_) {}
+    try { require('./logger.js').log('info', 'tray', 'apptray.destroy', { params: { winId: win.id } }, __RUN_MODE); } catch (_) {}
+  } catch (_) {}
+}
+
+function __appTrayCreate77(win, info) {
+  try {
+    if (!win || win.isDestroyed()) return null;
+    if (!__appTrayEnabled77()) return null;
+    if (appTrayMap77.has(win.id)) return appTrayMap77.get(win.id).tray;
+    let img = (info && info.img) ? __appTrayImage77(info.img) : null;
+    if (!img && info && info.iconPath) {
+      try { img = __appTrayImage77(nativeImage.createFromPath(String(info.iconPath))); } catch (_) {}
+    }
+    if (!img) img = __appTrayImage77(win.__fnTrayIconImg77) || __appTrayMainIcon77();
+    const t = new Tray(img);
+    const rec = { win, tray: t };
+    appTrayMap77.set(win.id, rec);
+    const title = __appTrayTitle77(win);
+    try { t.setToolTip(title); } catch (_) {}
+    try { t.on('click', () => __appTrayShow77(win, 'app-tray-click')); } catch (_) {}
+    try { t.on('double-click', () => __appTrayShow77(win, 'app-tray-dblclick')); } catch (_) {}
+    const __applyMenu77 = () => {
+      try {
+        const tpl = [
+          { label: '显示窗口', click: () => __appTrayShow77(win, 'app-tray-menu') },
+          { label: '隐藏到托盘', click: () => { try { if (!win.isDestroyed()) win.hide(); } catch (_) {} } },
+          { type: 'separator' },
+        ];
+        // v5.4.78：微信应用托盘 → 原主程序托盘里的微信相关设置项挪到这里
+        if (__appTrayIsWeChat77(win)) {
+          try { tpl.push(...__wxTrayMenuItems77(__applyMenu77)); tpl.push({ type: 'separator' }); } catch (_) {}
+        }
+        tpl.push({ label: '关闭应用（真正退出）', click: () => { try { if (!win.isDestroyed()) { win.__fnAllowClose = true; win.close(); } } catch (_) {} } });
+        t.setContextMenu(Menu.buildFromTemplate(tpl));
+        try { require('./logger.js').log('info', 'tray', 'apptray.menu', { params: { winId: win.id, wechat: __appTrayIsWeChat77(win), items: tpl.length } }, __RUN_MODE); } catch (_) {}
+      } catch (_) {}
+    };
+    try { win.__fnApplyAppTrayMenu77 = __applyMenu77; } catch (_) {}
+    try { __applyMenu77(); } catch (_) {}
+    try {
+      win.on('page-title-updated', (_e, title2) => {
+        try { t.setToolTip(String(title2 || title).slice(0, 60) || APP_NAME); } catch (_) {}
+        try { if (typeof win.__fnApplyAppTrayMenu77 === 'function') win.__fnApplyAppTrayMenu77(); } catch (_) {}
+      });
+    } catch (_) {}
+    try { win.on('closed', () => __appTrayDestroy77(win)); } catch (_) {}
+    try { require('./logger.js').log('info', 'tray', 'apptray.create', { params: { winId: win.id, title, source: String((win && win.__fnSource) || ''), imageEmpty: !!(img && typeof img.isEmpty === 'function' && img.isEmpty()) } }, __RUN_MODE); } catch (_) {}
+    return t;
+  } catch (e) {
+    try { require('./logger.js').log('warn', 'tray', 'apptray.create fail', { err: String((e && e.message) || e) }, __RUN_MODE); } catch (_) {}
+    return null;
+  }
+}
+
+function __syncAppTrays77() {
+  try {
+    if (!__appTrayEnabled77()) {
+      for (const rec of Array.from(appTrayMap77.values())) {
+        try { if (rec.tray && !rec.tray.isDestroyed()) rec.tray.destroy(); } catch (_) {}
+      }
+      appTrayMap77.clear();
+      return;
+    }
+    for (const e of appWindows) {
+      try {
+        const w = e && e.win;
+        if (!w || w.isDestroyed() || e.isMain || e.isHome) continue;
+        if (String(w.__fnSource || '') !== 'shortcut') continue;
+        if (!appTrayMap77.has(w.id)) __appTrayCreate77(w, null);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+// v5.4.78（用户需求）：微信相关托盘菜单项从「主程序托盘右键」挪到「微信应用自己的托盘图标右键」
+function __appTrayIsWeChat77(win) {
+  try {
+    if (!win || win.isDestroyed()) return false;
+    const __aid = String(win.__fnAppId || '').trim().toLowerCase();
+    if (__aid === 'wechat') return true;
+    try {
+      const __u = String(win.webContents.getURL() || '');
+      if (__u.indexOf(':6081') >= 0 || __u.indexOf(':6080') >= 0) return true;
+    } catch (_) {}
+    try { if (/wechat/i.test(String(win.getTitle() || ''))) return true; } catch (_) {}
+    return false;
+  } catch (_) { return false; }
+}
+
+function __wxTrayMenuItems77(onChanged) {
+  const items = [];
+  const __done = () => { try { onChanged && onChanged(); } catch (_) {} };
+  // v5.13 FR-N08：托盘右键「新消息提示」开关（FR-N02 提示音开关、勿扰时段同菜单）
+  try {
+    items.push({
+      label: '打开微信助手面板',
+      click: () => {
+        let ok = false;
+        try {
+          for (const e of (appWindows || [])) {
+            try {
+              const w = e && e.win;
+              if (!w || w.isDestroyed()) continue;
+              const u = String(w.webContents.getURL() || '');
+              if (u.indexOf(':6081') < 0 && u.indexOf(':6080') < 0) continue;
+              w.webContents.executeJavaScript("(function(){var b=document.querySelector('.wxh-fab'); if(b) b.click(); return !!b;})()").catch(() => {});
+              try { if (w.isMinimized()) w.restore(); w.show(); w.focus(); } catch (_) {}
+              ok = true; break;
+            } catch (_) {}
+          }
+        } catch (_) {}
+        try { fnosLog('info', 'tray', 'menu.open-helper-panel', { ok: ok }); } catch (_) {}
+      },
+    });
+  } catch (_) {}
+  try {
+    const __sTray = loadSettings();
+    items.push({
+      type: 'checkbox',
+      label: '新消息提示',
+      checked: (__sTray.wxNotifyOn !== false),
+      click: (mi) => {
+        try { saveSettings({ wxNotifyOn: !!(mi && mi.checked) }); } catch (_) {}
+        try { __done(); } catch (_) {}
+        try { fnosLog('info', 'tray', 'menu.toggle-notify', { on: !!(mi && mi.checked) }); } catch (_) {}
+      },
+    });
+    items.push({
+      type: 'checkbox',
+      label: '新消息提示音',
+      checked: (__sTray.wxNotifySound !== false),
+      click: (mi) => {
+        try { saveSettings({ wxNotifySound: !!(mi && mi.checked) }); } catch (_) {}
+        try { __done(); } catch (_) {}
+        try { fnosLog('info', 'tray', 'menu.toggle-notify-sound', { on: !!(mi && mi.checked) }); } catch (_) {}
+      },
+    });
+    items.push({
+      type: 'checkbox',
+      label: '提示显示消息内容（关=只显示「有新消息」）',
+      checked: (__sTray.wxNotifyPreview !== false),
+      click: (mi) => {
+        try { saveSettings({ wxNotifyPreview: !!(mi && mi.checked) }); } catch (_) {}
+        try { __done(); } catch (_) {}
+        try { fnosLog('info', 'tray', 'menu.toggle-notify-preview', { on: !!(mi && mi.checked) }); } catch (_) {}
+      },
+    });
+    const __nvol = Math.max(0, Math.min(100, Number(__sTray.wxNotifyVolume) || 0));
+    items.push({
+      label: '提示音音量（' + __nvol + '%）',
+      submenu: [0, 30, 60, 100].map((v) => ({
+        label: v + '%',
+        type: 'radio',
+        checked: __nvol === v,
+        click: () => {
+          try { saveSettings({ wxNotifyVolume: v }); } catch (_) {}
+          try { __done(); } catch (_) {}
+          try { fnosLog('info', 'tray', 'menu.set-volume', { volume: v }); } catch (_) {}
+          try { if (v > 0) __wxPlayNotifySound(v); } catch (_) {}
+        },
+      })),
+    });
+    const __dnd = String(__sTray.wxDndStart || '') + '-' + String(__sTray.wxDndEnd || '');
+    const __setDnd = (a, b) => { try { saveSettings({ wxDndStart: a, wxDndEnd: b }); } catch (_) {} try { __done(); } catch (_) {} try { fnosLog('info', 'tray', 'menu.set-dnd', { start: a, end: b }); } catch (_) {} };
+    items.push({
+      label: '勿扰时段（' + (__dnd === '-' ? '关' : __dnd) + '）',
+      submenu: [
+        { label: '关闭', type: 'radio', checked: __dnd === '-', click: () => __setDnd('', '') },
+        { label: '22:00 – 08:00', type: 'radio', checked: __dnd === '22:00-08:00', click: () => __setDnd('22:00', '08:00') },
+        { label: '23:00 – 07:00', type: 'radio', checked: __dnd === '23:00-07:00', click: () => __setDnd('23:00', '07:00') },
+        { type: 'separator' },
+        { label: '自定义…（打开 settings.json 改 wxDndStart / wxDndEnd）', click: () => { try { require('electron').shell.openPath(SETTINGS_FILE); } catch (_) {} } },
+      ],
+    });
+  } catch (_) {}
+  return items;
+}
+
 function rebuildTrayMenu() {
   // v2.4.0（需求 2.3 / 2.8）：托盘菜单固定 2 项——【显示主界面】【退出程序】，不增加多余菜单项。
   // 原多级菜单（已打开的程序/下载/账号切换/锁定/设置）按需求"约束固定，不允许改动业务逻辑"收敛，
@@ -14491,6 +14873,14 @@ function __wxLog(level, msg, params) {
   try { require('./logger.js').log(level, 'wechat', msg, params ? { params } : undefined, __RUN_MODE); } catch (_) {}
 }
 function __wxNotify(title, body, onClick) {
+  // v5.13 SIM-01：同一提示 10 秒内不重复弹（防刷屏）
+  try {
+    const k = String(title) + '\u0000' + String(body || '');
+    const t = Date.now();
+    if (!__wxNotify._last) __wxNotify._last = {};
+    if (__wxNotify._last[k] && (t - __wxNotify._last[k]) < 10000) return false;
+    __wxNotify._last[k] = t;
+  } catch (_) {}
   try {
     const N = require('electron').Notification;
     if (N && (typeof N.isSupported !== 'function' || N.isSupported())) {
@@ -14709,7 +15099,6 @@ async function __wxPasteFiles(files) {
   const sendFailed = failedList.filter((x) => x && /发送|send|输入框/i.test(String(x.reason)));
   const allOk = uploaded.length === list.length && sendFailed.length === 0 && missing.length === 0;
   if (allOk) {
-    __wxNotify('飞牛版微信', `已粘贴 ${uploaded.length} 个文件到微信（按回车发送）`);
     __wxProgHide(br.win, 'paste');
   } else {
     let why = '';
@@ -14786,7 +15175,6 @@ async function __wxPasteImage(imgMaybe) {
   if (r && r.ok) {
     // wechat-bridge 已发 paste/pasted（webroot 出「粘贴图片」成功卡）；把 start 那张中间态卡收掉
     __wxProgHide(win, 'paste');
-    __wxNotify('飞牛版微信', '已粘贴 1 张图片到微信（按回车发送）');
     return { ok: true, kind: 'image' };
   }
   const rawReason = (r && (r.reason || (r.json && r.json.reason))) || (r && r.status ? ('HTTP ' + r.status) : '容器未响应');
@@ -14826,7 +15214,6 @@ async function __wxPasteText(text) {
   }
   if (r && r.ok) {
     __wxProgHide(win, 'paste');
-    __wxNotify('飞牛版微信', `已粘贴文字到微信（${t.length} 字，按回车发送）`);
     return { ok: true, kind: 'text' };
   }
   const status = Number(r && r.status) || 0;
@@ -14856,12 +15243,26 @@ async function __wxPasteText(text) {
 
 // 同一按键可能被多个 frame（nodeIntegrationInSubFrames）各报一次 → 250ms 内只处理一次
 let __wxPasteLastTs = 0;
+let __wxPasteBusy = false;
 /** 唯一粘贴入口：Ctrl+V（preload keydown / before-input-event）、右键菜单「粘贴」系列、悬浮球 全部走这里。
  *  kindHint: 'auto' | 'files' | 'image' | 'text' —— 指定类型优先，剪贴板里没有该类型时回落自动三态 */
 async function __wechatPasteAuto(kindHint) {
   const now = Date.now();
   if (now - __wxPasteLastTs < 250) return null;
   __wxPasteLastTs = now;
+  // v5.13（2026-12-28）：上一次粘贴还在跑（上传 + /api/send 可能要几十秒）时，再按 Ctrl+V 不再重复挂一份
+  if (__wxPasteBusy) {
+    __wxLog('info', 'paste.busy-skip', { hint: String(kindHint || '') });
+    return { ok: false, kind: 'busy', reason: '上一次粘贴还在处理中，请稍候' };
+  }
+  __wxPasteBusy = true;
+  try {
+    return await __wechatPasteAuto0(kindHint);
+  } finally {
+    __wxPasteBusy = false;
+  }
+}
+async function __wechatPasteAuto0(kindHint) {
   const hint = String(kindHint || 'auto').toLowerCase();
   let st = null;
   try { st = await __wxClipState(); } catch (e) { st = null; __wxLog('warn', 'paste.clip-state-throw', { err: String((e && e.message) || e) }); }
@@ -14914,7 +15315,6 @@ function __wxSyncInFeedback(res) {
   // v5.9（N1）：busy = 上一轮同步还没结束（pollClipIn 返回 {ok:false, changed:false, busy:true, action:'busy'}），
   //   不是失败；必须在 ok===false 之前判断，否则会被当成「同步失败：busy」误导用户
   if (x.busy === true || x.action === 'busy') {
-    __wxNotify('飞牛版微信', '正在同步中，请稍候…');
     return x;
   }
   if (x.ok === false) {
@@ -14923,12 +15323,7 @@ function __wxSyncInFeedback(res) {
     __wxNotify('飞牛版微信', '从微信同步剪贴板失败：' + String(why).slice(0, 120));
     return x;
   }
-  if (x.action === 'applied' && x.silent) __wxNotify('飞牛版微信', '微信剪贴板内容与本机一致，无需重复写入');
-  else if (x.action === 'init-stale' || x.action === 'seq-reset') __wxNotify('飞牛版微信', '微信剪贴板里是旧内容（超过 30 秒），已跳过以免覆盖本机剪贴板');
-  else if (x.action === 'echo') __wxNotify('飞牛版微信', '微信剪贴板里是本机刚粘贴过去的内容，已跳过（未重复写回）');
-  else if (x.action === 'none') __wxNotify('飞牛版微信', '微信剪贴板目前没有可同步的内容');
-  else if (x.action === 'mode-recovered') __wxNotify('飞牛版微信', '剪贴板同步已切回新版模式，请再点一次同步');
-  else __wxNotify('飞牛版微信', '微信剪贴板没有新内容（已是最新）');
+  // v5.13 SIM-01：成功静默 —— 这些「一致 / 已是旧内容 / 已跳过」都不再弹通知
   return x;
 }
 
@@ -14973,7 +15368,6 @@ async function __wechatContextMenu(evt, sx, sy, cx, cy, mode, zone) {
     Promise.resolve().then(async () => {
       const bg = await __wechatBridgeGet();
       if (!bg.br) { __wxNotify('飞牛版微信', __wxBridgeReasonText(bg.reason)); return; }
-      __wxNotify('飞牛版微信', '正在从微信同步剪贴板到本机…');
       try { __wxSyncInFeedback(await bg.br.pollClipIn()); }
       catch (e) { __wxNotify('飞牛版微信', '同步失败：' + String((e && e.message) || e).slice(0, 80)); }
     }).catch(() => {});
@@ -15135,7 +15529,7 @@ try {
         };
         if (!hit) {
           // v5.5.2 兜底：无障碍树没列出气泡时，改走微信自己的右键「另存为」取原文件
-          stage({ stage: '正在通过微信「另存为」取文件…' });
+          // v5.13 SIM-04：兜底取文件过程静默，不提示中间态
           const sb = await Promise.resolve(bm.saveBubble(Math.round(rx), Math.round(ry))).catch((e) => ({ ok: false, reason: 'err:' + String((e && e.message) || e) }));
           __wxLog(sb && sb.ok ? 'info' : 'warn', 'drag.fallback', { rx, ry, ok: !!(sb && sb.ok), reason: (sb && sb.reason) || '', name: (sb && sb.name) || '' });
           if (!sb || !sb.ok) {
@@ -15154,7 +15548,6 @@ try {
         let fileSize = hit.size;
         if (hit.kind === 'image' || hit.kind === 'video') {
           // v5.5.0：图片/视频没有文件名可查，让远端微信自己「另存为」到侧车 outbox
-          stage({ name: hit.name, stage: '正在从微信取原文件…' });
           const mx = Math.round(rx);
           const my = Math.round(hit.y + hit.h / 2);
           const sb = await bm.saveBubble(mx, my);
@@ -15186,24 +15579,17 @@ try {
       let win = null;
       try { win = BrowserWindow.fromWebContents(evt.sender); } catch (_) {}
       const bm = require('./wechat-bridge.js');
+      // v5.13.2 MERGE-01（减法需求书 v2）：文件右键菜单只留 打开 / 另存为… / 在文件夹中显示 三项（顺序一致）
       const tmpl = [
-        { label: '打开（本机关联程序）', click: () => { __wxOpenLocal(abs, win, 'local-menu'); } },
-        { label: '另存为…（存到本机）', click: () => { Promise.resolve(bm.saveAs(abs, win)).catch(() => {}); } },
-        { label: '在资源管理器中显示', click: () => {
+        { label: '打开', click: () => { __wxOpenLocal(abs, win, 'local-menu'); } },
+        { label: '另存为…', click: () => { Promise.resolve(bm.saveAs(abs, win)).catch(() => {}); } },
+        { label: '在文件夹中显示', click: () => {
           // v5.9（N2）：定位失败要出提示（不再静默）
           try {
             const r = bm.revealPath(abs);
             if (r && !r.ok) __wxNotify('飞牛版微信', '定位失败：' + String(r.err || '') + (r.hint ? '（' + r.hint + '）' : ''));
           } catch (e) { __wxNotify('飞牛版微信', '定位失败：' + String((e && e.message) || e)); }
         } },
-        { type: 'separator' },
-        {
-          label: '复制本机路径',
-          click: () => {
-            try { Promise.resolve(clipboard.writeText(abs)).catch(() => {}); } catch (_) {}
-            __wxNotify('飞牛版微信', '已复制本机路径');
-          },
-        },
       ];
       try { Menu.buildFromTemplate(tmpl).popup({ window: win || undefined }); } catch (_) {}
       __wxLog('info', 'local-menu', { path: abs.slice(0, 200) });
@@ -19282,6 +19668,8 @@ ipcMain.handle('settings:get', async () => {
     hideAccountBall: s.hideAccountBall === true,
     // v5.3.45（用户需求）：关闭应用窗时隐藏到托盘而不是退出（全局开关，默认开）
     hideAppOnClose: s.hideAppOnClose === undefined ? true : !!s.hideAppOnClose,
+    // v5.4.77：快捷方式启动的应用窗 → 独立托盘图标（默认开）
+    appTrayIcon: s.appTrayIcon === undefined ? true : !!s.appTrayIcon,
     // v5.4.53：窗口比例预设（主窗 / 应用窗 / 应用窗拖动锁比例）
     windowRatio: (() => { const k = String(s.windowRatio || 'follow'); if (k === 'default') return 'follow'; return (k === 'follow' || k === 'free' || __WIN_RATIO_PRESETS[k]) ? k : 'follow'; })(), // v5.4.55：默认=follow(记住上次)
     appWindowRatio: (() => { const k = String(s.appWindowRatio || 'follow'); return ['follow', 'main', 'free', '16:9', '16:10', '4:3', '21:9'].includes(k) ? k : 'follow'; })(),
@@ -19739,6 +20127,10 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     const hideAppOnClose = (opts && typeof opts.hideAppOnClose === 'boolean')
       ? opts.hideAppOnClose
       : ((__fileCfg && __fileCfg.hideAppOnClose === undefined) ? true : !!__fileCfg.hideAppOnClose);
+    // v5.4.77：快捷方式启动的应用窗 → 独立托盘图标（全局开关，默认开）
+    const appTrayIcon = (opts && typeof opts.appTrayIcon === 'boolean')
+      ? opts.appTrayIcon
+      : ((__fileCfg && __fileCfg.appTrayIcon === undefined) ? true : !!__fileCfg.appTrayIcon);
     // v5.4.53：窗口比例（主窗 / 应用窗 / 应用窗锁比例）
     const __ratioKeyOk = (v, keys) => typeof v === 'string' && keys.indexOf(v) >= 0;
     // v5.4.55：主窗比例加「默认 · 记住上次」(follow)；旧值 default（900:553）不再接受，统一落到 follow（不锁比例）
@@ -19772,6 +20164,7 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
       activeSkin: activeSkin,
       hideAccountBall: hideBall,
       hideAppOnClose,
+      appTrayIcon,
       windowRatio,
       appWindowRatio,
       appWindowLockRatio,
@@ -19803,7 +20196,9 @@ ipcMain.handle('settings:set-ui-options', async (_e, opts) => {
     cachedSettings.activeSkin = activeSkin;
     cachedSettings.hideAccountBall = hideBall;
     cachedSettings.hideAppOnClose = hideAppOnClose;
+    cachedSettings.appTrayIcon = appTrayIcon;
     cachedSettings.windowRatio = windowRatio;
+    try { __syncAppTrays77(); } catch (_) {}
     cachedSettings.appWindowRatio = appWindowRatio;
     cachedSettings.appWindowLockRatio = appWindowLockRatio;
     cachedSettings.ballAppearanceMode = ballCfg.ballAppearanceMode;

@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.71-blue)
+![version](https://img.shields.io/badge/version-5.4.78-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.71**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.78**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.71-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.78-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,15 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.71（当前）
+### v5.4.78（当前）
+
+- **托盘菜单调整（v5.4.77 / v5.4.78）**：快捷方式启动的应用在托盘显示独立图标（应用自己的图标、左键显示/聚焦、右键 显示窗口/隐藏到托盘/关闭应用；偏好设置「界面」可关）。微信相关的托盘设置（打开微信助手面板 / 新消息提示 / 提示音 / 显示内容 / 音量 / 勿扰时段）从主程序托盘右键挪到 **微信应用自己托盘图标的右键菜单**。
+
+### v5.4.77
+
+- 快捷方式启动的应用独立托盘图标（见上）。
+
+### v5.4.71
 
 - **修页面每次加载必报 `Uncaught SyntaxError: missing ) after argument list`**（`@https://<nas>:6081/:1:49`）：`main.js`「页面加载 12s 后仍有骨架屏 spinner」探测脚本的 selector 写成 `[class*="loading" i]`（外层单引号字符串），到页面执行时变成嵌套双引号 → 语法错误。改 `[class*='loading' i]` 等单引号写法。CDP `Debugger.scriptFailedToParse` 抓到 294 字失败脚本原文 = 该行。
 

@@ -356,6 +356,18 @@
         </label>
       </div>
 
+      <!-- v5.4.77（用户需求）：快捷方式启动的应用窗 → 独立托盘图标 -->
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
+        <div>
+          <div class="hotkey-title">快捷方式启动的应用在托盘显示独立图标</div>
+          <div class="hotkey-sub">开启（默认）：通过桌面 / 开始菜单快捷方式启动应用后，系统托盘（Windows 通知区域、macOS 菜单栏）会额外出现该应用自己的图标 —— 左键单击直接显示/聚焦该应用窗口，右键菜单可「显示窗口 / 隐藏到托盘 / 关闭应用（真正退出）」；窗口真正关闭后图标自动消失。关闭本开关：不显示独立图标，仍在主程序托盘菜单「已隐藏的应用」里管理</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none">
+          <input type="checkbox" id="opt-app-tray-icon" style="width:18px;height:18px;cursor:pointer" checked />
+          <span id="opt-app-tray-icon-label" style="font-size:13px;color:var(--text-secondary,#aab0c0)">已开启（显示独立图标）</span>
+        </label>
+      </div>
+
       <!-- v4.0.31（用户需求 2）：悬浮球外观 —— 跟随标题栏 / 单独设置 -->
       <div id="ball-appearance-row" style="padding:12px 0;border-top:1px solid rgba(255,255,255,0.06)">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">

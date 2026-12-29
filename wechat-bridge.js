@@ -60,11 +60,19 @@ function sha1Hex(buf) {
 }
 
 /** 文件落地 / 同步提示：Windows 通知（点通知→在资源管理器里定位） */
-function notify(title, body, onClick) {
+function notify(title, body, onClick, opts) {
+  // v5.13 SIM-01：同一提示 10 秒内不重复弹（防刷屏）
+  try {
+    const k = String(title) + '\u0000' + String(body || '');
+    const t = Date.now();
+    if (!notify._last) notify._last = {};
+    if (notify._last[k] && (t - notify._last[k]) < 10000) return false;
+    notify._last[k] = t;
+  } catch (_) {}
   try {
     const N = electron && electron.Notification;
     if (N && (typeof N.isSupported !== 'function' || N.isSupported())) {
-      const n = new N({ title: String(title), body: String(body || ''), silent: false });
+      const n = new N({ title: String(title), body: String(body || ''), silent: !!(opts && opts.silent) });
       if (typeof onClick === 'function') { n.on('click', () => { try { onClick(); } catch (_) {} }); }
       n.show();
       return true;
@@ -804,6 +812,13 @@ async function writeLocalImage(buf, mime) {
   return false;
 }
 
+// v5.13 SIM-05：判断是否是「瞬时」HTTP 失败（网络层无 status / 5xx / 429 / 408）
+function isTransientHttp(r) {
+  const st = Number(r && r.status) || 0;
+  if (!st) return true;
+  return st >= 500 || st === 429 || st === 408;
+}
+
 class WeChatBridge {
   constructor(win, host, apiPort) {
     this.win = win;
@@ -819,6 +834,11 @@ class WeChatBridge {
     this.lastInFp = '';
     this.lastOutFp = '';
     this.closed = false;
+    this._msgSeq = -1;        // v5.13 FR-N01：/api/msgwatch 序（-1=未对齐基线）
+    this._msgBusy = false;
+    this._msgSeen = {};       // FR-N04：同一会话 10s 内合并
+    // v5.13 FR-N04：微信窗口获得焦点 → 清未读角标
+    try { if (this.win && !this.win.isDestroyed()) this.win.on('focus', () => { try { if (typeof global.__wxUnreadClear === 'function') global.__wxUnreadClear(); } catch (_) {} }); } catch (_) {}
     this.startedAt = Date.now();
     this.lastAliveTs = 0;             // v5.7：最近一次成功连上侧车的时间
     this.lastErr = '';                // v5.7：最近一次连接失败的可读原因
@@ -886,12 +906,67 @@ class WeChatBridge {
     this.timers.push(setInterval(() => this.pollClipIn(), CLIP_MS));
     this.timers.push(setInterval(() => this.pollClipOut(), CLIP_MS));
     this.timers.push(setInterval(() => this.pollPickFile(), PICK_MS));
+    // v5.13 FR-N：新消息提示（NAS 侧 atspi 会话列表变化）
+    this.timers.push(setInterval(() => this.pollMsgWatch(), 3000));
     // 首次立即各跑一遍（不等一个间隔）
     setTimeout(() => { this.pollHandoff(); this.pollClipIn(); }, 800);
+    setTimeout(() => { this.pollMsgWatch(); }, 2200);
     // v5.9（小欧 / D1+AC-31）：心跳随桥启动——正常开窗路径（__appLoadTarget did-finish-load → startFor）
     // 也经过这里，WxAssist.exe 才能在所有开窗方式下检测到桥并让位（此前只在 __wxStartBridge 手动调，
     // 正常开窗不经过它 → 心跳文件不出现 → 剪贴板双写）。
     try { startAliveHeartbeat(); } catch (_) {}
+  }
+
+  // ---- v5.13 FR-N01~N05：新消息提示（NAS 侧 /api/msgwatch 长轮询）----
+  async pollMsgWatch() {
+    if (this._msgBusy || this.closed) return;
+    this._msgBusy = true;
+    try {
+      const q = (this._msgSeq >= 0) ? ('?seq=' + this._msgSeq + '&wait=15') : '?wait=0';
+      const r = await req(this.base + '/api/msgwatch' + q, { timeout: 20000 });
+      if (this.closed || !r.ok || !r.json || !r.json.ok) return;
+      const j = r.json;
+      try { if (typeof global.__wxMsgWatchState === 'function') global.__wxMsgWatchState(j.watch !== false, j.err || ''); } catch (_) {}
+      try { this._msgCur = String(j.cur || ''); } catch (_) {}   // FR-N05：当前会话名（atspi SELECTED 列表项）
+      const seq = Number(j.seq) || 0;
+      if (this._msgSeq < 0) { this._msgSeq = seq; return; }   // 首次只对齐基线（不补弹历史）
+      const before = this._msgSeq;
+      this._msgSeq = seq;
+      if (seq <= before) return;
+      const evs = Array.isArray(j.events) ? j.events : [];
+      for (const e of evs) { try { this.onMsgEvent(e); } catch (_) {} }
+    } catch (_) {} finally { this._msgBusy = false; }
+  }
+
+  onMsgEvent(e) {
+    const name = String((e && e.name) || '微信');
+    const preview = ((e && e.lines) || []).filter(Boolean)[0] || '有新消息';
+    // v5.13 FR-N02/N08：消息提示总开关（托盘「新消息提示」）、勿扰时段、提示音开关
+    let __cfg = { on: true, sound: true, dnd: false, preview: true, volume: 100, aud: false, native: false };
+    try { if (typeof global.__wxNotifyCfg === 'function') { const c = global.__wxNotifyCfg() || {}; __cfg = { on: c.on !== false, sound: c.sound !== false, dnd: !!c.dnd, preview: c.preview !== false, volume: Number(c.volume) || 0, aud: !!c.aud, native: !!c.native }; } } catch (_) {}
+    if (!__cfg.on || __cfg.dnd) { try { log('info', 'msgwatch.suppressed', { name: name.slice(0, 60), why: !__cfg.on ? 'notify-off' : 'dnd' }); } catch (_) {} return; }
+    // FR-N05：微信窗口在前台时——当前会话就是来消息的会话（或读不到会话名）才不提示；在别的会话照常提示
+    try {
+      const w = electron.BrowserWindow.getFocusedWindow();
+      if (w && !w.isDestroyed()) {
+        const u = String(w.webContents.getURL() || '');
+        if (u.indexOf(':6081') >= 0 || u.indexOf(':6080') >= 0) {
+          const cur = String(this._msgCur || '').trim();
+          if (!cur || cur === name) return;
+        }
+      }
+    } catch (_) {}
+    const now = Date.now();
+    if (this._msgSeen[name] && (now - this._msgSeen[name]) < 10000) return;   // FR-N04 合并
+    this._msgSeen[name] = now;
+    const self = this;
+    log('info', 'msgwatch.event', { name: name.slice(0, 60), preview: preview.slice(0, 80), sound: !!__cfg.sound, aud: !!__cfg.aud, native: !!__cfg.native });
+    // FR-N02：自己的提示音（可调音量）；FR-N03 容器内微信自己在出声 / FR-N06 本机原生微信在跑 → 只有气泡不响
+    if (__cfg.sound) { try { if (typeof global.__wxPlayNotifySound === 'function') global.__wxPlayNotifySound(__cfg.volume); } catch (_) {} }
+    const __shown = notify('微信新消息 · ' + name, __cfg.preview ? preview : '有新消息', () => {
+      try { if (self.win && !self.win.isDestroyed()) { if (self.win.isMinimized()) self.win.restore(); self.win.show(); self.win.focus(); } } catch (_) {}
+    }, { silent: true });
+    if (__shown) { try { if (typeof global.__wxUnreadBump === 'function') global.__wxUnreadBump(name); } catch (_) {} }
   }
 
   stop() {
@@ -942,7 +1017,6 @@ class WeChatBridge {
     const stage = '已降级为旧版模式：仅支持图片自动同步';
     const msg = 'NAS 微信助手为旧版本（无 /api/clip/state）：文字/文件剪贴板不可用，请升级 NAS 微信助手到 5.4+';
     uiCard(this.win, { kind: 'fail', id: 'clip-mode', title: '剪贴板同步降级', stage, msg, ttl: 15000 });
-    try { notify('剪贴板同步已降级', stage + '\n' + msg, null); } catch (_) {}
   }
 
   /** v5.8（D8）：legacy 模式定时探测 /api/clip/state，侧车升级/恢复后自动切回新版模式 */
@@ -959,7 +1033,6 @@ class WeChatBridge {
     log('info', 'clip.mode-recovered', { seq: Number(pj.seq) });
     sendXfers(this.win, { kind: 'clipMode', mode: 'state', pct: 100, phase: CLIP_PHASE.RECOVERED, finished: true });
     this.uiCard({ kind: 'done', id: 'clip-mode', title: '剪贴板同步已恢复', stage: '已切回新版模式 ✓ 文字/图片/文件同步全部可用', ttl: 5000 });
-    try { notify('剪贴板同步已恢复', '已切回新版模式（文字/图片/文件均可同步）', null); } catch (_) {}
     return true;
   }
 
@@ -1015,23 +1088,11 @@ class WeChatBridge {
         try {
           if (typeof global.__wxOnIncoming === 'function') global.__wxOnIncoming(nm, dst);
         } catch (_) {}
-        // 有系统通知 → 点通知定位文件；通知不可用 → 直接用本机关联程序打开
+        // v5.13 减法 v2（SIM-01 成功静默 + DEF-02）：落盘后不再弹成功通知、不再自动用关联程序打开
         let notified = false;
         let opened = false;
         let openErr = '';
-        try {
-          notified = notifySaved(nm, dst);
-          if (!notified) {
-            const err = await electron.shell.openPath(dst);
-            if (err) { openErr = String(err); log('warn', 'handoff.openpath-err', { dst, err: String(err) }); }
-            else opened = true;
-          }
-        } catch (e) {
-          openErr = String((e && e.message) || e);
-          log('warn', 'handoff.openpath-throw', { dst, err: openErr });
-        }
-        log('info', 'handoff.open', { name: nm, size: bytes, dst, notified, opened, openErr });
-        if (openErr) { try { notify('微信文件已落盘，但打开失败', nm + '\n' + openErr.slice(0, 120)); } catch (_) {} }
+        log('info', 'handoff.open', { name: nm, size: bytes, dst });
         emit({
           phase: 'done', pct: 100, done: bytes, total, finished: true, path: dst,
           notified, opened, openErr,
@@ -1056,7 +1117,11 @@ class WeChatBridge {
     let failed = false;
     try {
       if (this.clipMode === 'legacy') return await this.pollClipInLegacy();
-      const st = await req(`${this.base}/api/clip/state`, { timeout: 4000 });
+      // v5.13 SIM-02：长轮询 —— 已对齐基线后带上 lastSeq 让服务端最多挂 15 秒，seq 一变立刻返回
+      const _lp = this.clipMode === 'state' && this._clipInitDone && this.lastSeq > 0;
+      const st = _lp
+        ? await req(`${this.base}/api/clip/state?seq=${this.lastSeq}&wait=15`, { timeout: 20000 })
+        : await req(`${this.base}/api/clip/state`, { timeout: 4000 });
       if (!st.ok || !st.json || st.json.seq == null || !Number.isFinite(Number(st.json.seq))) {
         if (st.status === 404) {
           // 旧侧车没有新接口 → 降级（可见）回 v5.3 的图片轮询
@@ -1280,7 +1345,7 @@ class WeChatBridge {
       try { if (typeof cb.readText === 'function') cur = String((await cb.readText()) || ''); } catch (_) {}
       if (cur === t) { log('info', 'clip.text-same-skip', { chars: t.length }); return { ok: true, silent: true }; }
       await cb.writeText(t);
-      notifyOrCard(this.win, '已同步到本机剪贴板：文字', (t.length > 120 ? t.slice(0, 120) + '…' : t) + `（${t.length} 字，任意位置 Ctrl+V 可粘贴）`);
+      // v5.13 SIM-01：成功静默（不再弹通知）
       this.broadcastSynced({ kind: 'text', name: '', size: t.length });
       return { ok: true };
     } catch (e) {
@@ -1331,7 +1396,6 @@ class WeChatBridge {
     if (!/^image\/(png|jpeg|jpg|bmp|webp)$/i.test(mime)) mime = 'image/png';
     const ok = await writeLocalImage(buf, mime);
     if (!ok) { log('warn', 'clip.to-local-fail', { bytes: buf.length, mime }); return { ok: false, reason: 'write-clipboard-failed' }; }
-    notifyOrCard(this.win, '已同步到本机剪贴板：图片', `${Math.round(buf.length / 1024)} KB，任意位置 Ctrl+V 即可粘贴`);
     this.broadcastSynced({ kind: 'image', name: String((p && p.name) || ''), size: buf.length });
     return { ok: true };
   }
@@ -1386,12 +1450,8 @@ class WeChatBridge {
     if (!clipOk) log('warn', 'clip.set-files-fail', { n: saved.length, isWin });
     const namesJoined = saved.map((f) => path.basename(f)).join('、');
     const locate = () => { try { electron.shell.showItemInFolder(saved[0]); } catch (_) {} };
-    if (clipOk) {
-      notify('已同步到本机剪贴板：文件', namesJoined + (failedNames.length ? `\n（另有 ${failedNames.length} 个文件下载失败：${failedNames.join('、')}）` : ''), locate);
-    } else {
-      // 文件已落盘但剪贴板未写入（非 Windows 或 PowerShell 失败）→ 明确回执，不谎报「已在剪贴板」
-      notify('微信文件已保存到中转目录', namesJoined + (failedNames.length ? `\n（另有 ${failedNames.length} 个文件下载失败：${failedNames.join('、')}）` : '') + '\n' + String(this.dir || ''), locate);
-    }
+    // v5.13 SIM-01：成功静默（写入剪贴板 / 落盘成功不再弹通知）；只有部分文件没下载到才提示
+    if (failedNames.length) { try { notify('有文件没同步过来', failedNames.join('、'), locate); } catch (_) {} }
     this.broadcastSynced({
       kind: 'file', name: namesJoined, size: saved.length,
       // v5.9（N2）：原字段 partial: !clipOk 与 applyClipFiles 返回值/ pollClipIn 的 ar.partial（有文件没下载到）
@@ -1556,7 +1616,6 @@ class WeChatBridge {
       this.suppressOutUntil = Date.now() + 6000;
       log('info', 'clip.to-local', { bytes: img.buf.length, hash: h });
       sendXfers(this.win, { id: lid, kind: 'clipIn', via: 'clip-legacy', sub: 'image', name: 'clipboard.png', pct: 100, phase: CLIP_PHASE.DONE, finished: true, ok: true, bytes: img.buf.length });
-      notifyOrCard(this.win, '已同步到本机剪贴板：图片', `${Math.round(img.buf.length / 1024)} KB，任意位置 Ctrl+V 即可粘贴`);
       this.uiCard({ kind: 'done', id: 'clip-in', title: '从微信同步剪贴板', stage: '已写入本机剪贴板 ✓', msg: '图片 ' + fmtSize(img.buf.length), ttl: 3200 });
       this.broadcastSynced({ kind: 'image', name: 'clipboard.png', size: img.buf.length });
       return { ok: true, changed: true, action: 'applied', kind: 'image', silent: false, seq: this.lastSeq, notified: true };
@@ -1704,14 +1763,20 @@ class WeChatBridge {
       const startPct = Math.round((i * 100) / list.length);
       sendXfers(win, Object.assign({}, base, { pct: startPct, phase: 'uploading', done: 0, total: size }));
       let lastPct = startPct;
-      const up = await uploadFileStream(`${this.base}/api/upload?path=/`, p, nm, (done, total) => {
+      const _upCb = (done, total) => {
         const frac = total ? Math.min(1, done / total) : 0;
         const pct = Math.round(((i + frac) * 100) / list.length);
         if (pct !== lastPct) {
           lastPct = pct;
           sendXfers(win, Object.assign({}, base, { pct, phase: 'uploading', done, total }));
         }
-      }, uploadTimeoutFor(size));   // v5.8（小欧 / D8）：大文件上传超时按大小递增
+      };
+      let up = await uploadFileStream(`${this.base}/api/upload?path=/`, p, nm, _upCb, uploadTimeoutFor(size));   // v5.8（小欧 / D8）：大文件上传超时按大小递增
+      // v5.13 SIM-05：瞬时失败（网络错误 / 5xx / 429）自动重试 ≤2 次，用户无感
+      for (let _tr = 0; _tr < 2 && !(up && up.ok) && isTransientHttp(up); _tr += 1) {
+        log('info', 'send.upload-retry', { name: nm, try: _tr + 1, status: (up && up.status) || 0, err: (up && up.err) || '' });
+        up = await uploadFileStream(`${this.base}/api/upload?path=/`, p, nm, _upCb, uploadTimeoutFor(size));
+      }
       if (up && up.ok) {
         names.push(nm);
         log('info', 'send.uploaded', { name: nm, size });
@@ -1732,6 +1797,12 @@ class WeChatBridge {
       // v5.4.64：侧车 /api/send 现在排队串行（v5.11.1）—— 前一个文件没送完，后一个要等；
       // 60s 会被误判成超时（还可能被 classifyFailure 报成「连不上微信容器」）→ 放宽到 180s
       last = await req(`${this.base}/api/send?name=${encodeURIComponent(nm)}`, { method: 'POST', timeout: 180000 });
+      // v5.13 SIM-05：仅对明确 5xx 瞬时错误自动重试 ≤2 次（网络层错误不重试，避免重复入队）
+      // v5.13（2026-12-28）：侧车说「已经动过微信（对话框开过）」的失败不再自动重试 —— 重试会再挂一份文件到输入框
+      for (let _tr = 0; _tr < 2 && !(last && last.ok) && Number(last && last.status) >= 500 && !(last && last.json && last.json.retry === false); _tr += 1) {
+        log('info', 'send.trigger-retry', { name: nm, try: _tr + 1, status: last && last.status });
+        last = await req(`${this.base}/api/send?name=${encodeURIComponent(nm)}`, { method: 'POST', timeout: 180000 });
+      }
       if (last && last.ok) {
         log('info', 'send.trigger', { name: nm, status: last.status });
         sendXfers(win, { kind: 'send', name: nm, pct: 100, phase: 'sent' });

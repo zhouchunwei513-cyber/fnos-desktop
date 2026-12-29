@@ -1,3 +1,76 @@
+## 5.4.78（2026-12-29）
+
+用户需求「将主程序托盘图标右键显示的关于微信的设置移除到微信应用托盘图标右键设置上」
+
+- **主程序托盘右键瘦身**：去掉「打开微信助手面板 / 新消息提示 / 新消息提示音 / 提示显示消息内容 / 提示音音量 / 勿扰时段」6 项；主程序托盘只保留 显示主界面 / 已隐藏的应用 / 退出程序。
+- **微信应用自己的托盘图标右键**（v5.4.77 快捷方式启动应用独立托盘）：当窗口是微信应用（`win.__fnAppId === 'wechat'` 或 URL 含 `:6081`/`:6080` 或标题含 wechat）时，右键菜单在「显示窗口 / 隐藏到托盘」之后插入上述 6 项微信设置，再是「关闭应用（真正退出）」。
+- 提取 `__wxTrayMenuItems77(onChanged)`（原主托盘菜单代码原样搬过去，开关改变后回调重建该托盘菜单）+ `__appTrayIsWeChat77(win)`；`page-title-updated` 时也会按 `win.__fnApplyAppTrayMenu77()` 重建菜单（应对页面切换后才识别出微信 URL 的情况）。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
+## 5.4.77（2026-12-29）
+
+用户需求「主程序托盘有图标显示，主程序内的应用通过快捷方式启动后能不能在托盘显示图标」→ 能，已做
+
+- **按应用建独立托盘图标**：`source === 'shortcut'` 建窗的应用（桌面 / 开始菜单快捷方式启动）创建独立 `Tray`，图标用该应用自己的图标（manifest iconPath → FPK 图标 / favicon 由 `win.setIcon` 同步到托盘，拿不到退回主图标；macOS 缩 18px、Windows 交给系统缩放）。程序内点击打开（`in-app`）的窗口仍归主托盘「已隐藏的应用」管，不另建图标。
+- **交互**：左键单击（或双击）→ 显示 / 还原并聚焦该应用窗（复用 `__showAppEntry`，日志 `show.from-tray why=app-tray-*`）；右键菜单：**显示窗口 / 隐藏到托盘 / 关闭应用（真正退出）**（`__fnAllowClose = true; win.close()`）。tooltip 显示应用名，随 `page-title-updated` 更新。
+- **生命周期**：窗口 `closed` → `tray.destroy()`；关闭开关时现有独立图标全部销毁，重新开启给仍存活的快捷方式应用窗补建（`__syncAppTrays77`）。
+- **设置开关**：偏好设置「界面」新增「快捷方式启动的应用在托盘显示独立图标」（`appTrayIcon`，默认开＝`!== false`）。白名单 `settings-preload.js` 放行 + `settings:set-ui-options` 落盘 + `settings:get` 回填 + `settings.js` / `settings.html` 绑好（照 v5.4.47 漏白名单的坑逐个放行）。
+- 文件：`main.js`、`settings.html`、`settings.js`、`settings-preload.js`、`package.json`、`package-lock.json`。
+- 日志：`tray` / `apptray.create`、`apptray.destroy`。
+
+## 5.4.76（2026-12-28）
+
+用户 14:28「从本地电脑复制文件会触发好几次的挂到输入框」——重复挂的根因修复
+
+- **根因**：一次粘贴 → `/api/send` 在「没能打开选择文件对话框」时回 502 → `sendFiles` 里 SIM-05 的自动重试再 POST 一次（最多 2 次），每次重试都重新走一遍「发送文件对话框 → 挂到输入框」；加上同一时刻连按 Ctrl+V 没有互斥，于是「已放入输入框」出现多次、输入框里叠多个同名文件，一次回车一起发。
+- **wechat-bridge.js**：`send.trigger` 的 5xx 自动重试加闸门 —— 侧车回 `retry:false`（对话框已打开过、可能已经挂上）时不再重试；只有「对话框都没打开」这类肯定没碰过微信的失败才重试。
+- **main.js**：`__wechatPasteAuto` 加进行中互斥 `__wxPasteBusy`（上一次粘贴还没返回时新的 Ctrl+V 直接跳过，记 `paste.busy-skip`）；原函数体拆到 `__wechatPasteAuto0`。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`、`package-lock.json`。配套 wechat-lx 5.12.20（`/api/send` 响应加 `retry` 字段）。
+
+## 5.4.75（2026-12-28）
+
+《减法需求书 v2.0》剩余功能缺口（用户 14:18「验收和测试我来做，你其他未作的做了」）
+
+- **FR-N01 内容开关**：新设置 `wxNotifyPreview`（默认 true），关掉时气泡正文只显示「有新消息」；托盘菜单加 checkbox「提示显示消息内容（关=只显示「有新消息」）」。
+- **FR-N02 音量**：新设置 `wxNotifyVolume`（0-100，默认 100）；`__wxPlayNotifySound(vol)` 按音量生成 880Hz 0.18s wav，用 powershell `Media.SoundPlayer` 播放（Notification 本身 `silent:true`，不再依赖系统通知音）；托盘「提示音音量（0/30/60/100%）」子菜单，选完试听；勿扰子菜单加「自定义…」（打开 settings.json 改 wxDndStart/wxDndEnd）。
+- **FR-N03 容器声音互斥**：`__wxNotifyCfg()` 检查各应用窗口 `webContents.isCurrentlyAudible()`，容器内微信自己在出声 → 返回 sound=false（只留气泡）；`msgwatch.event` 日志带 `aud`。
+- **FR-N06 多端去重**：`__wxNativeWechatCheck()` 每 60s `tasklist` 一次，发现本机原生微信（WeChat.exe/Weixin.exe…）在跑 → sound=false（只留气泡，不双重响）；日志 `notify.native-wechat`。
+- **FR-N05 会话级**：`pollMsgWatch()` 存 `/api/msgwatch` 的 `cur`（当前会话名，侧车 atspi SELECTED 列表项）→ 微信窗口在前台时：当前会话 == 来消息的会话（或读不到会话名）才不提示，在别的会话仍提示。
+- **AC-D04**：微信窗口的悬浮球 `wxh-fab` 默认隐藏（`display:none`），托盘菜单加「打开微信助手面板」（找到 6081 窗口 → 点 fab 打开面板并聚焦）。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`、`package-lock.json`。
+
+## 5.4.74（2026-12-28）
+
+《减法需求书 v2.0》第三批：FR-N02 提示音/勿扰、FR-N04 未读角标、FR-N08 托盘开关、FR-N09 事件源状态
+
+- **FR-N08 托盘右键「新消息提示」开关**：`rebuildTrayMenu()` 在「退出程序」前加两项 checkbox：`新消息提示`（`wxNotifyOn`）、`新消息提示音`（`wxNotifySound`）；另有 `勿扰时段（关 / 22:00–08:00 / 23:00–07:00）` 单选子菜单（`wxDndStart`/`wxDndEnd`）。改动即存 `saveSettings`。
+- **FR-N02**：`wechat-bridge.onMsgEvent()` 先读 `global.__wxNotifyCfg()`（main.js）：总开关关 / 勿扰时段内 → 不弹（日志 `msgwatch.suppressed` why=notify-off|dnd）；提示音开/关 → `notify(..., { silent: !sound })`（Electron Notification `silent`；Windows 通知音由系统演奏，无音量分级）。
+- **FR-N04 未读角标**：`__wxUnreadBump`（弹出一条新消息提示 → 未读 +1）→ 托盘 tooltip `（N 条新消息）` + 各应用窗口 `setOverlayIcon(红点)`；微信窗获得焦点（`this.win.on('focus')`）或点通知 → `__wxUnreadClear` 清零。
+- **FR-N09**：`pollMsgWatch()` 见到 `watch===false` → `global.__wxMsgWatchState(false, err)` → 托盘 tooltip 追加 `· 消息提示不可用`（恢复后去掉），记 `msgwatch.watch.state` 日志。
+- 新增设置项：`wxNotifyOn`（默认 true）、`wxNotifySound`（默认 true）、`wxDndStart`/`wxDndEnd`（默认空=关闭）。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`、`package-lock.json`。
+
+## 5.4.73（2026-12-28）
+
+《减法需求书 v2.0》第二批：MERGE-01 + FR-N01~N05 客户端
+
+- **MERGE-01**：文件右键菜单只留 **打开 / 另存为… / 在文件夹中显示** 三项（顺序一致，去「（本机关联程序）」「（存到本机）」后缀）；删「复制本机路径」项（DEL-02 一并做掉）。`main.js` `wechat:local-menu`。
+- **FR-N01~N05**：`wechat-bridge.js` 新增 `pollMsgWatch()`（3s 间隔 + `/api/msgwatch?seq=&wait=15` 长轮询，首次只对齐基线）+ `onMsgEvent()`：
+  新消息 → `notify('微信新消息 · <会话>', <预览>)`（点击恢复/聚焦微信窗）；微信窗口（6081/6080）在前台时不提示；同一会话 10s 内合并一次。
+- DEF-01 核对：侧车 `WX_AUTO_SEND` 默认 0（只挂输入框不自动回车）→ 已符合，无需改动；DEF-03 已由 5.4.72 SIM-01 达成。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`、`package-lock.json`。
+
+## 5.4.72（2026-12-28）
+
+《飞牛版微信-减法需求书 v2.0》第一批（用户 11:49「现在就开工，按你的建议来」）
+
+- **SIM-01 成功静默**：删掉成功类 `__wxNotify`（已粘贴 N 个文件/1 张图片/文字、正在同步中、`__wxSyncInFeedback` 状态链「一致/旧内容/已跳过/无需重复」、正在从微信同步剪贴板到本机…）；wechat-bridge 不再对成功弹通知（文字/图片/文件 `notifyOrCard`、剪贴板降级/恢复 `notify`、handoff 落盘成功通知）；`notify`/`__wxNotify` 加 10 秒同文案去重。失败提示全部保留。
+- **DEF-02**：handoff 文件落盘后不再 `electron.shell.openPath` 自动用关联程序打开（只记 `handoff.open` 日志 + 交给页面）。
+- **SIM-04**：拖出兜底（无障碍树未命中 → 微信「另存为」）去掉中间 stage 文案（「正在通过微信「另存为」取文件…」「正在从微信取原文件…」），只有最终失败才提示。
+- **SIM-05**：`sendFiles` 瞬时失败自动重试 ≤2 次 —— 上传（网络错误/5xx/429/408）与 `/api/send`（仅 5xx）各重试 ≤2 次（日志 `send.upload-retry` / `send.trigger-retry`），用户无感。
+- **SIM-02 配套**：`pollClipIn` 在对齐基线后带 `?seq=<lastSeq>&wait=15`（timeout 20000）长轮询（需 wechat-lx 5.12.13 侧车）。
+- 文件：`main.js`、`wechat-bridge.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.71（2026-12-26）
 
 - 修（「全修」③ 页面每次加载必报 `Uncaught SyntaxError: missing ) after argument list` 根因，用户 23:04 要求日志定位）：`main.js` 的「页面加载后 12s 仍有骨架屏 spinner」探测（v2.6.0 r26，`appwin.inner-stall`）用 `executeJavaScript('...document.querySelectorAll(".semi-spin,.ant-spin,[class*=\"loading\" i],...")...')`——外层是单引号字符串，内层 `\"` 被 JS 解释成普通 `"`，交给页面执行时 double quote 嵌套 → 语法错误，每次页面加载都抛一次（`@https://<host>:6081/:1:49`），并把 `window error` 监听器的 err 列表污染。改为 `[class*=\'loading\' i]` 单引号（属性值里用单引号，外层字符串内转义）。

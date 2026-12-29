@@ -362,6 +362,14 @@
   };
   if (optHideAppOnClose) optHideAppOnClose.addEventListener('change', syncHideAppOnCloseLabel);
 
+  // v5.4.77：快捷方式启动的应用在托盘显示独立图标
+  const optAppTrayIcon = document.getElementById('opt-app-tray-icon');
+  const optAppTrayIconLabel = document.getElementById('opt-app-tray-icon-label');
+  const syncAppTrayIconLabel = () => {
+    if (optAppTrayIconLabel) optAppTrayIconLabel.textContent = (optAppTrayIcon && !optAppTrayIcon.checked) ? '已关闭（只在主托盘管理）' : '已开启（显示独立图标）';
+  };
+  if (optAppTrayIcon) optAppTrayIcon.addEventListener('change', syncAppTrayIconLabel);
+
   // v5.4.53（用户需求）：窗口比例（主窗 / 应用窗 / 应用窗锁比例）
   // v5.4.53：窗口比例改成玻璃自定义下拉（与全局 .glass-select 统一风格）
   const optWinRatio = bindGlassSelect(document.querySelector('[data-select="window-ratio"]'));
@@ -720,6 +728,7 @@
       if (optTbAutoHide) { optTbAutoHide.checked = info.titleBarAutoHide === true; syncTbLabel(); }
       if (optHideBall) { optHideBall.checked = info.hideAccountBall === true; syncHideBallLabel(); }
       if (optHideAppOnClose) { optHideAppOnClose.checked = info.hideAppOnClose !== false; syncHideAppOnCloseLabel(); }
+      if (optAppTrayIcon) { optAppTrayIcon.checked = info.appTrayIcon !== false; syncAppTrayIconLabel(); }
       // v5.4.53：窗口比例回填（老配置没有字段 → 默认值）
       if (optWinRatio) {
         const __wr0 = String(info.windowRatio || 'follow');
@@ -788,6 +797,8 @@
           titleBarDivider: !!tbState.divider,
           hideAccountBall: !!(optHideBall && optHideBall.checked),
           hideAppOnClose: !!(optHideAppOnClose && optHideAppOnClose.checked),
+          // v5.4.77：快捷方式启动的应用窗 → 独立托盘图标
+          appTrayIcon: !!(optAppTrayIcon && optAppTrayIcon.checked),
           // v5.4.53：窗口比例落盘（主窗保存立即生效；应用窗下次打开生效）
           windowRatio: optWinRatio ? String(optWinRatio.value || 'follow') : 'follow', // v5.4.55：主窗默认 follow(记住上次)
           appWindowRatio: optAppWinRatio ? String(optAppWinRatio.value || 'follow') : 'follow',

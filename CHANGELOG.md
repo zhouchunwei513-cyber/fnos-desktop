@@ -1,3 +1,12 @@
+## 5.4.79（2026-12-29）
+
+用户 11:39「应用谷歌 Mac 远程为什么没有托盘图标」
+
+- **原因**：谷歌 Mac 远程走 CRD 专用窗（`src/main/crd/crd-window.js` 自己 `new BrowserWindow`，在 `createAppWindow` 入口就被 `crd-dispatch` 的 `interceptCreateAppWindow` 接管），不经过 `createAppWindow` / `registerWindow`，所以 v5.4.77 的「快捷方式启动应用的独立托盘图标」（`__appTrayCreate77`）没有机会给它建托盘。
+- **修**：`createAppWindow` 的 crd 上下文（`__crdDispatchContext`）新增 `onCrdWindow(win)` → 对 `source === 'shortcut'` 的 CRD 窗调用 `__appTrayCreate77(win, { iconPath: 清单里该应用(nasAddress origin 匹配)的 iconPath })`；`crd-dispatch.openCrd` 在 `openCrdWindow` 返回后回调 `ctx.onCrdWindow(win)`（已存在窗聚焦也会调到，按 win.id 去重）；`__syncAppTrays77` 在重新开启 `appTrayIcon` 开关时也会给存活的 CRD 窗补建（CRD 不在 `appWindows` 里，需 `crd-dispatch.getCrdWindow()` 单独查）。
+- 托盘交互与其它快捷方式启动的应用一致：左键显示/聚焦窗口；右键 显示窗口 / 隐藏到托盘 / 关闭应用（真正退出）。
+- 文件：`main.js`、`src/main/crd/crd-dispatch.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.78（2026-12-29）
 
 用户需求「将主程序托盘图标右键显示的关于微信的设置移除到微信应用托盘图标右键设置上」

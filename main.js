@@ -10135,6 +10135,30 @@ function __crdDispatchContext(url, opts) {
       try { if (typeof lastConnectHref !== 'undefined') add(lastConnectHref); } catch (_) {}
       return Array.from(ports);
     },
+    // v5.4.79：谷歌 Mac 远程（CRD 专用窗由 crd-window.js 自己 new BrowserWindow，不走 createAppWindow / registerWindow）
+    // → 5.4.77 的「快捷方式启动应用独立托盘图标」覆盖不到它；这里在 CRD 窗创建后补建同一套独立托盘图标。
+    onCrdWindow: (win) => {
+      try {
+        if (!win || win.isDestroyed()) return;
+        const src = String((opts && opts.source) || '');
+        try { if (!win.__fnSource) win.__fnSource = src || 'shortcut'; } catch (_) {}
+        if (src && src !== 'shortcut') return;
+        if (appTrayMap77.has(win.id)) return;
+        let iconPath = ICON_PATH;
+        try {
+          const manifest = readManifest();
+          const uo = new URL(String(url || ''));
+          if (manifest && Array.isArray(manifest.apps)) {
+            const m = manifest.apps.find((a) => {
+              try { return !!(a && a.nasAddress && new URL(a.nasAddress).origin === uo.origin); } catch (_) { return false; }
+            });
+            if (m && m.iconPath && fs.existsSync(m.iconPath)) iconPath = m.iconPath;
+          }
+        } catch (_) {}
+        try { win.__fnCrdIconPath79 = iconPath; } catch (_) {}
+        __appTrayCreate77(win, { iconPath });
+      } catch (_) {}
+    },
   };
 }
 
@@ -14068,6 +14092,13 @@ function __syncAppTrays77() {
         if (!appTrayMap77.has(w.id)) __appTrayCreate77(w, null);
       } catch (_) {}
     }
+    // v5.4.79：CRD 专用窗不在 appWindows 里，重新开启开关时单独补建
+    try {
+      if (__crdDispatch && typeof __crdDispatch.getCrdWindow === 'function') {
+        const cw = __crdDispatch.getCrdWindow();
+        if (cw && !cw.isDestroyed() && !appTrayMap77.has(cw.id)) __appTrayCreate77(cw, { iconPath: cw.__fnCrdIconPath79 || undefined });
+      }
+    } catch (_) {}
   } catch (_) {}
 }
 

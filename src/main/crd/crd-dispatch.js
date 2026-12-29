@@ -129,6 +129,8 @@ function openCrd(desc, ctx, logFn) {
       getCorners: (ctx && typeof ctx.getCorners === 'function') ? ctx.getCorners : undefined,
       log: logFn,
     });
+    // v5.4.79：通知调用方（main.js）CRD 窗已建/已聚焦 —— 用于给 CRD 专用窗补建独立托盘图标
+    try { if (win && ctx && typeof ctx.onCrdWindow === 'function') ctx.onCrdWindow(win); } catch (_) {}
     return !!win || !!getCrdWindow();
   } catch (err) {
     let parent = null;
@@ -218,6 +220,7 @@ function interceptCreateAppWindow(ctx) {
 
 module.exports = {
   interceptCreateAppWindow,
+  getCrdWindow,
   refreshShape,
   candidateFromUrl,
   isPrivateOrLocalHost,

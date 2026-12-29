@@ -2,7 +2,7 @@
 
 > Windows 桌面客户端 for [fnOS 飞牛私有云](https://fnos.net/) — 独立窗口运行、多服务器登录态保持、内置 MPV 播放内核、系统托盘、启动密码、一键锁定 / 隐藏、玻璃质感界面。
 
-![version](https://img.shields.io/badge/version-5.4.80-blue)
+![version](https://img.shields.io/badge/version-5.4.81-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-success)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 ![electron](https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white)
@@ -34,9 +34,9 @@
 
 ## 📦 下载
 
-最新版本 **v5.4.80**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
+最新版本 **v5.4.81**（[发布页](https://github.com/zhouchunwei513-cyber/fnos-desktop/releases/latest)）：
 
-- **安装版**（推荐）：`FNOS-5.4.80-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
+- **安装版**（推荐）：`FNOS-5.4.81-setup.exe`（约 140 MB，Win10 1809+ / Win11 x64，含内置 MPV）
 
 > 安装到当前用户目录，**无需管理员权限**，默认创建桌面和开始菜单快捷方式。
 
@@ -168,7 +168,11 @@ npm run dist
 
 见 [CHANGELOG.md](./CHANGELOG.md)。完整历史见 [Releases](../../releases)。
 
-### v5.4.80（当前）
+### v5.4.81（当前）
+
+- 电视直播应用（原生直播窗）也有独立托盘图标了；关闭窗遵循「关闭应用后隐藏到托盘」，真正退出走托盘右键（与谷歌 Mac 远程 CRD 窗同一套逻辑）。
+
+### v5.4.80
 
 - 谷歌 Mac 远程（CRD）窗口关闭（点 X）遵循「关闭应用后隐藏到托盘」设置；真正退出走它的托盘图标右键「关闭应用（真正退出）」。
 

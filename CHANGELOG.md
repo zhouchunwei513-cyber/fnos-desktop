@@ -1,3 +1,14 @@
+## 5.4.81（2026-12-29）
+
+用户 11:52「电视直播应用托盘图标也不显示，你搞的和谷歌远程MAC远程一个逻辑」
+
+- **原因**：电视直播窗（`live.html`、`LIVE_LAUNCH_ID = __fnos.live__`）是在 `createLiveWindow()` 里自己 `new BrowserWindow` 的独立创建路径，不经过 `createAppWindow` → v5.4.77 的独立托盘图标与 v5.3.45 的「关闭应用后隐藏到托盘」都没覆盖它。
+- **修**（与 v5.4.79/v5.4.80 的 CRD 窗同一套逻辑）：`createLiveWindow()` 里给 `liveWindow` 挂
+  - `liveWindow.on('close')` 拦截：`app.isQuitting` / `liveWindow.__fnAllowClose` 放行；`hideAppOnClose`（默认开）为真时 `e.preventDefault(); liveWindow.hide()`（`__fnHiddenByClose = true`，日志 `appwin.live.close-hide-tray`）；
+  - `__appTrayCreate77(liveWindow, { iconPath: LIVE_ICON_PNG })` 建独立托盘图标（电视直播专属图标 `live-icon.png`，右键 显示窗口 / 隐藏到托盘 / 关闭应用（真正退出））；
+  - `__syncAppTrays77` 在重新开启 `appTrayIcon` 开关时也会给存活的直播窗补建（直播窗不在 `appWindows` 里）。
+- 文件：`main.js`、`package.json`、`package-lock.json`。
+
 ## 5.4.80（2026-12-29）
 
 用户 11:44「应用谷歌 Mac 远程现在有托盘图标了，但是在偏好设置里设置的关闭应用后隐藏到托盘，但是此应用关闭后会彻底关闭，托盘图标消失，能不能像别的应用一样，托盘图标点右键有真正关闭的选项」

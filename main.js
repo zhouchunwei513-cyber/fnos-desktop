@@ -14117,6 +14117,10 @@ function __syncAppTrays77() {
         if (cw && !cw.isDestroyed() && !appTrayMap77.has(cw.id)) __appTrayCreate77(cw, { iconPath: cw.__fnCrdIconPath79 || undefined });
       }
     } catch (_) {}
+    // v5.4.81：电视直播窗也不在 appWindows 里，重新开启开关时单独补建
+    try {
+      if (liveWindow && !liveWindow.isDestroyed() && !appTrayMap77.has(liveWindow.id)) __appTrayCreate77(liveWindow, { iconPath: LIVE_ICON_PNG });
+    } catch (_) {}
   } catch (_) {}
 }
 
@@ -25010,6 +25014,24 @@ function createLiveWindow(autoplayChannel) {
     liveWindow.setMenuBarVisibility(false);
     // v2.0.6：直播窗口独立 AppUserModelId，任务栏不与其他窗口合并
     try { liveWindow.setAppUserModelId('com.fnos.client.app.live'); } catch (_) {}
+    // v5.4.81：电视直播窗也建独立托盘图标 + 点 X 遵循 hideAppOnClose（与 CRD 专用窗同一套逻辑；
+    // 直播窗是自己 new BrowserWindow 的独立创建路径，不走 createAppWindow，v5.4.77 的托盘/v5.3.45 的关闭拦截都没覆盖它）
+    try {
+      liveWindow.__fnSource = 'shortcut';
+      liveWindow.on('close', (e) => {
+        try {
+          if (app.isQuitting) return;
+          if (liveWindow.__fnAllowClose) return;
+          const __on81 = (cachedSettings.hideAppOnClose === undefined) ? true : !!cachedSettings.hideAppOnClose;
+          if (!__on81) return;
+          e.preventDefault();
+          liveWindow.__fnHiddenByClose = true;
+          liveWindow.hide();
+          try { fnosLog('info', 'appwin', 'appwin.live.close-hide-tray', { params: { winId: liveWindow.id } }); } catch (_) {}
+        } catch (_) {}
+      });
+      try { __appTrayCreate77(liveWindow, { iconPath: LIVE_ICON_PNG }); } catch (_) {}
+    } catch (_) {}
     // v1.16.1：直播窗口与主窗口共享同一会话 partition（Cookie / 登录态互通）
     try {
       const ses = liveWindow.webContents.session;

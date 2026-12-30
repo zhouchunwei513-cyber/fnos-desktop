@@ -1,3 +1,25 @@
+## 5.4.85（2026-12-30）
+
+用户 17:20「微信程序内能打开，通过快捷方式加载不了」（单位机；日志 `appwin.load.fail -118/-370 url http://100.106.124.125:6081/`）。
+
+- **根因（三段叠加）**：
+  1. `__entryCacheHostFix()` 归位只该换主机名，旧代码却无条件 `cu.protocol = bu.protocol`：单位机 live origin 是
+     `http://100.106.124.125:5666`，缓存里的 `https://100.106.124.125:6081/` 被改成 **http://…:6081**（6081 是 Selkies TLS 端口）。
+  2. 09:12 网络抖动时 `https://…:6081` 超时 → `did-fail-load` 重试 / 错误页重试都拿 `win.webContents.getURL()`
+     （= 失败 URL `http://…:6081`）继续试；`appwin.load.done`（did-finish-load）把这条失败 URL 当成「成功地址」写进
+     `ok-url.v2.json` 与 `entry-cache.json`（key `app:wechat` / `app:ext:100.106.124.125:6080`）。
+  3. 之后快捷方式走 `open.reuse-popout` 复用旧窗（winId 4，停在 error.html 错误页）：`__healReuseWin24` 的
+     「回正地址」只认桌面根 / login，错误页不算 → 只 focus 不导航 → 永远是那张错误页。
+     程序内点微信走 `wechat.direct` 直接改写成 `http://host:6080`（302 → https 6081），所以「程序内能打开」。
+- **修**（`main.js`）：
+  - `__fixTlsPort85()`：`http://<host>:6081/…` 一律纠回 `https://`（6081 不存在明文）。
+  - `__entryCacheHostFix()`：归位只换 `hostname`；只有缓存 URL **没有显式端口** 时才连端口+协议一起跟 live origin 走。
+  - 新增 `__fnFailStamp` / `__fnMarkFailUrl` / `__fnUrlRecentlyFailed`：`did-fail-load` 打时间戳，
+    `__okurl2Set`（ok-url.v2）与 `__entryCacheSave`（entry-cache）30 秒内拒绝写入刚失败过的 URL，也拒绝写 `http://…:6081`。
+  - `__resolveAppEntry()` 出口统一过 `__fixTlsPort85`。
+  - `__healReuseWin24()`：当前页是 `error.html` / `chrome-error` 时，按目标地址重走一次（4 秒内不重复）。
+- 文件：`main.js`、`package.json`、`package-lock.json`、`README.md`。
+
 ## 5.4.84（2026-12-29）
 
 用户 13:53「微信的托盘图标在微信来了新消息后能不能闪烁和本地电脑版微信一样，且显示红色角标，任务栏图标能不能也闪烁」

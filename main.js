@@ -593,6 +593,22 @@ function __armFrameInject24(win, tag) {
 function __healReuseWin24(w, tag, wantUrl) {
   try {
     if (!w || w.isDestroyed() || !w.webContents || w.webContents.isDestroyed()) return;
+    // v5.4.85（2026-12-30 单位机「快捷方式打不开、程序内能开」）：旧窗停在「加载失败错误页」
+    // （error.html / chrome-error）时既不是桌面根也不是 login，旧逻辑 curBad=false → 只 focus 不导航，
+    // 用户看到的还是那张错误页，以为快捷方式打不开。这里直接按 want 重走一次。
+    try {
+      const curE = String(w.webContents.getURL() || '');
+      const wantE = String(wantUrl || w.__fnAppUrl || '');
+      if ((/\/error\.html(\?|$)/i.test(curE) || /^chrome-error:/i.test(curE)) && /^https?:/i.test(wantE)) {
+        if (!(w.__fnErrReuseNavAt && (Date.now() - w.__fnErrReuseNavAt) < 4000)) {
+          w.__fnErrReuseNavAt = Date.now();
+          const __wantE85 = __fixTlsPort85(wantE);
+          try { fnosLog('warn', 'launch', 'reuse.errpage-nav', { tag: String(tag || ''), winId: w.id, from: curE.slice(0, 120), to: __wantE85.slice(0, 120) }); } catch (_) {}
+          try { const __pE = w.loadURL(__wantE85, { userAgent: getNasUA() }); if (__pE && __pE.catch) __pE.catch(() => {}); } catch (_) {}
+          return;
+        }
+      }
+    } catch (_) {}
     // v5.3.29：复用旧窗时先「回正地址」——真机实证（2026-11-28 09:04）DSH 窗在会话失效期间被带到
     // 桌面根 http://<nas>:5666/ 后，复用逻辑只 show/focus 不再导航，于是每次点 DSH 看到的都是主页面。
     try {
@@ -8659,6 +8675,25 @@ function __failReason(code, u) {
   } catch (_) { return 'unknown'; }
 }
 
+// ===== v5.4.85：失败 URL 不再被学成「可用入口」+ 微信 6081 是 TLS-only 端口 =====
+// 事故（2026-12-30 单位机「微信程序内能打开、快捷方式打不开」）：
+//   ① 09:12 网络抖动，https://<nas>:6081 超时 → 重试/错误页拿失败 URL 继续试；
+//   ② __entryCacheHostFix() 归位时把 https 按 live origin 的协议改成 http://<nas>:6081（6081 是 TLS 端口）；
+//   ③ did-finish-load 把这条失败 URL 写进 ok-url.v2 / entry-cache → 之后快捷方式每次都先选它 → 打不开。
+// 兜底三件套：http://…:6081 一律纠回 https；刚失败过的 URL 30 秒内不许写记忆；复用窗停在错误页时重走目标地址。
+const __fnFailStamp = new Map();   // url -> ts（最近一次 did-fail-load）
+function __fnMarkFailUrl(u) { try { if (u) __fnFailStamp.set(String(u), Date.now()); } catch (_) {} }
+function __fnUrlRecentlyFailed(u) { try { const t = __fnFailStamp.get(String(u)); return !!t && (Date.now() - t) < 30000; } catch (_) { return false; } }
+function __fixTlsPort85(u) {
+  try {
+    const s = String(u || '');
+    if (!/^http:\/\//i.test(s)) return s;
+    const pu = new URL(s);
+    if (String(pu.port) !== '6081') return s;
+    return 'https://' + s.slice('http://'.length);
+  } catch (_) { return String(u || ''); }
+}
+
 function __resolveAppEntry(rawUrl, appId) {
   const out = { url: String(rawUrl || ''), kind: 'unknown', source: 'raw', drops: [], account: __acctKey() };
   try {
@@ -8723,6 +8758,7 @@ function __resolveAppEntry(rawUrl, appId) {
       chosen = c; out.kind = k; out.source = c.src; break;
     }
     if (chosen) out.url = chosen.url;
+    out.url = __fixTlsPort85(out.url);   // v5.4.85：http://…:6081（TLS 端口）一律纠回 https
     out.drops = drops;
     try {
       require('./logger.js').log('info', 'launch', 'resolve.v2', { params: {
@@ -9155,7 +9191,10 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
         // 绝不能当「成功地址」记进 ok-url 记忆——2026-12-26 实锤：一次 15s 断线回退到它会话后，
         // 之后每次打开都被这条记忆顶掉，永久停在「未指定应用」。
         const __uExtAvD = /\/appview\?[^#]*\banchor=ext(%3A|:)/i.test(__uD);
-        if (__aidD && /^https?:/i.test(__uD) && !__isDeepLinkUrl(__uD) && !__uExtAvD) __okurl2Set(__aidD, __uD);
+        // v5.4.85：刚失败过的 URL / http 打 TLS 端口（…:6081）绝不能当「成功地址」写进 ok-url 记忆
+        // ——2026-12-30 单位机实锤：网络抖动时这条记忆被写成 http://<nas>:6081，之后快捷方式永久打不开。
+        if (__aidD && /^https?:/i.test(__uD) && !__isDeepLinkUrl(__uD) && !__uExtAvD
+            && __fixTlsPort85(__uD) === __uD && !__fnUrlRecentlyFailed(__uD)) __okurl2Set(__aidD, __uD);
       } catch (_) {}
       require('./logger.js').log('info', 'appwin', 'appwin.load.done', { params: { winId: win.id, ms: __ms, url: String(win.webContents.getURL() || '').slice(0, 140), appId: String(win.__fnAppId || '').slice(0, 100), source: String(win.__fnSource || '') } }, __RUN_MODE);
           // v5.3.15：微信应用窗加载完成 → 启动「微信本机对接」桥（收文件/剪贴板图片/发送文件/窗口找回）
@@ -9194,6 +9233,7 @@ function __appLoadTarget(win, url, embedStyle, loadOpts) {
         } catch (_) {}
       });
       win.webContents.on('did-fail-load', (e, code, desc, vurl, isMain) => {
+        try { __fnMarkFailUrl(vurl); } catch (_) {}
         try { require('./logger.js').log('warn', 'appwin', 'appwin.load.fail', { params: { winId: win.id, code: code, desc: String(desc || '').slice(0, 60), reason: __failReason(code, vurl), url: String(vurl || '').slice(0, 140), main: !!isMain, appId: String(win.__fnAppId || '').slice(0, 100), source: String(win.__fnSource || '') } }, __RUN_MODE); } catch (_) {}
 
         // v3.0.58：连接类失败 → 换候选继续试（原来 -102 直接进错误页，用户只能反复点）
@@ -9975,6 +10015,15 @@ function __entryCacheSave(key, url, reqUrl) {
     if (!key || !url) return;
     const u = String(url);
     if (!/^https?:/i.test(u)) return;
+    // v5.4.85：刚加载失败过的 URL / http 打 TLS 端口（…:6081）不是有效入口，绝不写进入口缓存
+    if (__fnUrlRecentlyFailed(u)) {
+      try { fnosLog('warn', 'entry', 'cache.save.skip', { key: String(key).slice(0, 60), why: 'recent-fail', url: u.slice(0, 120) }); } catch (_) {}
+      return;
+    }
+    if (__fixTlsPort85(u) !== u) {
+      try { fnosLog('warn', 'entry', 'cache.save.skip', { key: String(key).slice(0, 60), why: 'tls-port-http', url: u.slice(0, 120) }); } catch (_) {}
+      return;
+    }
     if (/\/login(\?|$|\/)/i.test(u)) return;          // 登录页不是正确入口
     if (/\/appview(\?|$)/i.test(u)) return;           // appview 外壳不是真入口，学它没意义
     if (/\/app\/[^/?#]+\/login\.html/i.test(u)) return;
@@ -10163,17 +10212,20 @@ function __entryCacheHostFix(url) {
     // （内网去连域名:应用端口通常被拒，正是"记了地址却开不了"的直接原因）。
     try {
       const __pu57 = new URL(String(url));
-      if (__sameLanAs57(__pu57.hostname)) return String(url);
+      if (__sameLanAs57(__pu57.hostname)) return __fixTlsPort85(String(url));
     } catch (_) {}
     const base = String(__liveOriginBase() || '').replace(/\/+$/, '');
-    if (!/^https?:\/\//i.test(base)) return String(url);
+    if (!/^https?:\/\//i.test(base)) return __fixTlsPort85(String(url));
     const cu = new URL(String(url));
     const bu = new URL(base);
-    if (!cu.host || !bu.host || cu.host === bu.host) return String(url);
-    cu.protocol = bu.protocol;
+    if (!cu.host || !bu.host || cu.host === bu.host) return __fixTlsPort85(String(url));
+    // v5.4.85：归位只换主机名；协议只在「缓存 URL 没有显式端口」时才跟 live origin 走。
+    // 旧代码无条件 cu.protocol = bu.protocol：单位机 live origin 是 http://<tailscale>:5666，
+    // 缓存里的 https://<nas>:6081 被改成 http://<nas>:6081（6081 是 TLS 端口）→
+    // ERR_INVALID_HTTP_RESPONSE → 失败 URL 又被写进记忆 → 快捷方式永久打不开。
     cu.hostname = bu.hostname;
-    if (!cu.port) cu.port = bu.port;
-    return cu.toString();
+    if (!cu.port) { cu.port = bu.port; cu.protocol = bu.protocol; }
+    return __fixTlsPort85(cu.toString());
   } catch (_) { return String(url); }
 }
 
@@ -11758,6 +11810,7 @@ function createAppWindowInner(url, opts = {}, __cw_t0 = Date.now()) {
       // v2.6.0 r26（问题5 日志）：导航失败全程埋点（-102 连接拒绝等根因直击加载挂起）
       try {
         win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+          try { __fnMarkFailUrl(url); } catch (_) {}
           try { require('./logger.js').log('warn', 'appwin', 'appwin.nav-error', { params: { winId: win.id, code: code, desc: String(desc || '').slice(0, 80), url: String(url || '').slice(0, 120), main: !!isMainFrame } }, __RUN_MODE); } catch (_) {}
           // v3.0.30（问题2c）：连接层失败（超时/拒绝/域名解析失败/不可达）自动改用同源 appview 中转，
           // 窗口不再停在报错页。moontv 这类 docker 映射端口(3000)在客户端网络不可达是实锤场景。
